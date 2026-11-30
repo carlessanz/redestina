@@ -121,78 +121,47 @@ docs/ (ignorado por git)
 `wa_messages` (`wa_message_id` único: idempotencia; `raw` guarda opciones de los interactivos).
 Sin FK con `productores`: unidas por teléfono.
 
-**Fichas**: `productores` y `entidades` (dos tablas, con `es_test`, `activo`, `nif` validado por
-trigger `*_nif` —`nif_invalid`/`nif_en_us`—, `razon_social`, `municipio_ine` → trigger rellena
-`poblacion` (siempre un municipio; si no casa, a `ubicacio`) y `area_geografica` =
-comarca (editable), `tipus_activitat[]`, `perfil_receptor` jsonb,
-`tipo_receptor` social·animal·transformador·comercial, `modalitats_interes`, `ref_externa` =
-origen de la importación, 1E y §6; registro en `importacions_entitats[_files]`, sin escritura directa), ambas colgando de
-**`organizaciones`** (identidad común, `organizacion_id not null` por trigger; una ficha de cada
-tipo por organización; solo guarda identidad y `canal_preferido`, escrito por
-`actualizar_meu_canal()`). Vista `v_organizaciones` (`security_invoker`). **Naturalesa (A5)**:
-`organizaciones.naturalesa` (entitat_social·empresa) + `naturalesa_origen` (suggerida·confirmada); la sugiere un trigger
-por el NIF (`naturalesa_suggerida()`, `context/04`) y **solo la confirmada surte efecto** (P8, §8; `naturalesaEfectiva()`). Regla en tabla `modalitat_naturalesa_compat`. `productor_ubicaciones`
-(lugares; A4: `dies_setmana`, `franges` ≤4 y **un solo `es_principal`**, índice + trigger; **heredan días y franja de la
-oferta al publicarla si no los tienen**, fase 4; los días de la oferta limitan al receptor: `22023 dia_fora_dies`). **Operativa (A4, T4)**: producción y comercialización; `productores_operativa` **poda** lo que no cuelga. Fiscal: `regim_iva`, `*_fiscal`
-(`dada_fiscal()`), `contacte_facturacio_*`; `data_alta` (editable) ≠ `created_at` (alta en la app).
+**Fichas**: `productores` y `entidades` (`es_test`, `activo`, `nif` validado por trigger —`nif_invalid`/`nif_en_us`—,
+`razon_social`, `municipio_ine` → `poblacion` y `area_geografica` = comarca por trigger, `tipo_receptor`
+social·animal·transformador·comercial, `modalitats_interes`, `ref_externa`; importación en `importacions_entitats[_files]`),
+colgando de **`organizaciones`** (identidad común y `canal_preferido`; una ficha de cada tipo; vista `v_organizaciones`).
+**Naturalesa (A5)**: `naturalesa` + `naturalesa_origen`; la sugiere el NIF y **solo la confirmada surte efecto** (P8, §8).
+`productor_ubicaciones` (A4: días, franjas ≤4, **un solo `es_principal`**; heredan días y franja de la oferta; `22023
+dia_fora_dies`). Operativa y fiscal (`dada_fiscal()`), en `context/04`; `data_alta` ≠ `created_at`.
 
-**Estado de las fichas** (1A; **B1**): `estat_crm` (potencial · en_desenvolupament ·
-actiu · inactiu) **MANDA** y `activo = (estat_crm = 'actiu')` lo deriva `trg_fitxa_estat` (`update of
-activo, estat_crm`; el `activo` legado se traduce) y `*_estat_alta`. Organización activa si lo está algún
-papel (D7). Activar exige NIF válido y razón social (`falta_nif`·`nif_invalid`·`falta_rao_social`); todo
-cambio va a `fitxa_estat_hist` (solo equipo). Nace: `crear_entitat` actiu, importador potencial, registro
-en_desenvolupament (`aprovar_registre` intenta actiu). Una entidad inactiva no entra en el Mercat (`modalitats_compatibles_meves()`), ni en
-`priorizar-entidades`, ni en los selectores, y `comprova_interes()` la rechaza (`entitat_inactiva`).
-**Un contacto por ficha (D3)**: `organizacion_contactos` se conserva sin uso (deuda 146). **1C**: vista
-`v_entitats_llistat` (`security_invoker`) para «Entitats». **1F + 1.5 + 1.2**: `notes_internes` (CRM = las
-interacciones; tipo `prospeccio`, `resultat`, previsión `previsio_*` todo o nada) solo por RPC; lectura `es_intern()`
-(externo: 0 filas); la vista suma el último contacto y los seguimientos.
+**Estado (B1)**: `estat_crm` (potencial · en_desenvolupament · actiu · inactiu) **MANDA**; `activo = (estat_crm='actiu')`
+por trigger; activar exige NIF válido y razón social; rastro en `fitxa_estat_hist`. Una entidad inactiva no entra en el
+Mercat, el ranking ni los selectores (`entitat_inactiva`). Un contacto por ficha (D3; `organizacion_contactos` sin uso,
+deuda 146). `v_entitats_llistat`; `notes_internes` (interacciones; previsión `previsio_*`) solo por RPC, lectura `es_intern()`.
 
-**Ofertas**: `excedentes` (`id_excedente` `E-AAMMDD-XXX-YYY-N`; `estado` **esborrany** (sin `E-…` ni texto
-hasta publicar; `dades_esborrany`; solo → publicada; borrar: `esborrar_esborrany_oferta`) · borrador (espigolada) · publicada ·
-pendent_validacio · parcial · bloqueada · cerrada · no_colocada · cancelada; `modalitat` +
-`modalitats[]`; `preu_minim`, `coste_kg`, `fotos[]`, `producte_al_camp`, `format_entrega`,
-`transport_propi`, `municipi_ine`/`comarca` por trigger, franja `hora_recollida_*`,
-`disponible_hasta`; `dies_recollida[]`, `gmaps_url` propio (envases: deuda 188); `hectarees`; `espigolada_demanada` + `tipus_operacio` generada (excedent·espigolada; la espigolada es donación sin jornada, fase 3); `subcausa_codigo` → la causa, por trigger); `oferta_respuestas` (`estado` de la entidad × `aprovacio` del equipo, `proposada` = cambios del equipo que espera a la entidad, `proposta_*`;
-`canal` whatsapp·email·panel·asistido·manual; `kg_solicitados/kg_aprovats`, `modalitat`,
-`recollida_at`); `canalizaciones` (kg confirmados/reales/conciliados, `valorizacion`, `coste_kg` = **precio del mes
-del albarán** (D2: `preu_*`, rastro `canalizaciones_preu_hist`; `context/04`), `data_hora_recollida`, `recollida_origen` (entitat_receptora·equip), columnas de la recogida protegidas por trigger);
-`excedente_destins` + catálogo `destins_finals`; `excedentes_canvis`; `avisos` (lo que se le
-cuenta a una organización; los crean triggers); `intake_sessions`; `espigoladas`.
+**Ofertas**: `excedentes` (`E-AAMMDD-XXX-YYY-N`; `estado` esborrany (sin `E-…`; solo → publicada) · borrador · publicada ·
+pendent_validacio · parcial · bloqueada · cerrada · no_colocada · cancelada; `modalitat`+`modalitats[]`, precio, fotos,
+lugar, franja, `disponible_hasta`, `dies_recollida[]`, `espigolada_demanada` → `tipus_operacio` generada, `subcausa_codigo`
+→ causa; columnas en `context/04`); `oferta_respuestas` (`estado` de la entidad × `aprovacio` del equipo, `proposada`;
+`canal`; `kg_solicitados/kg_aprovats`); `canalizaciones` (kg confirmados/reales/conciliados, `coste_kg` = **precio del mes
+del albarán**, D2; `data_hora_recollida`, `recollida_origen`; recogida protegida por trigger); `excedente_destins` +
+`destins_finals`; `excedentes_canvis`; `avisos` (los crean triggers); `intake_sessions`; `espigoladas`.
 
 **Multiproducto (fase 6)**: `disponibilitats` (`D-…`, `excedentes.disponibilitat_id`) y `sollicituds_recollida` (una entidad,
 una fecha; `sollicitud_id`). Solo agrupan: oferta, interés y canalización siguen siendo por producto; un aviso `sollicitud_resolta`.
 
-**Catálogos**: `productos` (iconos en `public/icones-productes/`), `causas` (C1–C7; las 8 de antes, inactivas) + `subcausas` (`C<n>.<m>`),
-`factores_conversion`, `costes_producto` (coste de **referencia**, uno por producto, +hist; un manual **no es oficial**: `criteri`+`font_origen`),
-**precios de referencia por mes** (D1; `context/04`): `preus_referencia` (producto × año × mes
-validado, +hist), `preus_carregues`/`preus_observats` (original en el bucket `preus-fonts`), `productes_fonts`,
-`preus_fonts_estat`; `productos.preu_manual`/`nombre_es`. `preu_referencia_de()` (interna) valora las canalizaciones (D2).
-`tipos_caja`, `municipios` (947, INE), `codis_postals`, `tipus_activitat`, `factors_impacte`,
-`modalitat_receptor_compat` y `convenios_exigidos` (reglas **en tabla**), `convenis_equivalents`.
-Whitelists `meta_test_recipients`, `email_test_recipients` (vacía = sin límite). `app_config`
-(secretos de jobs, solo `service_role`) y `app_settings` (`test_mode` fail-safe cerrado;
-`roles_activos`, `whatsapp_activo`, `email_activo`, `notificacions_actives` fail-safe abierto;
-`validacio_ofertes`). `consentiments` (RGPD, solo inserción; sin cuenta, por enlace
-`consentiment_rgpd`: el equipo lo pide, no lo marca).
+**Catálogos** (`context/04`): `productos`, `causas` (C1–C7) + `subcausas`, `factores_conversion`, `costes_producto`
+(referencia), **precios por mes** (D1: `preus_referencia` validado, cargas y observados; `preu_referencia_de()` valora,
+D2), `tipos_caja`, `municipios` (INE), `codis_postals`, `tipus_activitat`, `factors_impacte`, reglas **en tabla**
+(`modalitat_receptor_compat`, `convenios_exigidos`, `convenis_equivalents`). Whitelists (vacía = sin límite). `app_config`
+(secretos de jobs, solo `service_role`), `app_settings` (`test_mode` fail-safe cerrado; `roles_activos`, `*_activo`,
+`notificacions_actives` fail-safe abierto; `validacio_ofertes`). `consentiments` (RGPD, solo inserción; por enlace).
 
-**Sistema documental** — regla que lo ordena todo: **el número pertenece a la fila, no al
-fichero**; `siguiente_numero(serie, ejercicio)` se llama dentro de la transacción que crea la
-fila (`series_documentales`, sin `sequence`). `documentos` (polimórfica, `modo` real/prueba en
-el dato, dos huellas `sha256_datos` —la impresa— y `sha256_fichero`, **inmutable por trigger**,
-sin borrado salvo `reiniciar_documentos_prova()` y `reiniciar_dades_operatives()`, §6), `documento_envios` (solo correo),
-`plantillas_documento` (texto versionado en la base, congelado al emitir), `enlaces_token`
-(firmar y confirmar sin cuenta: solo el hash; canales email·asistido·panel·whatsapp),
-`evidencias`, `parametros_documentales` (fila única, **sembrada provisional**;
-`datos_provisionales` bloquea el modo real), buckets `documentos`/`activos` sin políticas
-(descarga por Edge Function) y `fotos-ofertes` con políticas propias (ruta y jobs, en `context/04`). **Cinco columnas fuera del GRANT
-de SELECT**: `enlaces_token.token_hash/codigo_hash`, `evidencias.documento_identidad`,
-`parametros_documentales.apoderada_dni`, `documentos.envio` → `select('*')` da `42501`; toda
-columna nueva de `documentos` nace sin SELECT. **Firma** (`context/04`): la contraparte firma CD·CR·REC·ENT
-(trazo o PDF subido) y CONV (subido); firma = **versión n+1 `subtipo='signat'`, mismo `sha256_datos`**, en
-`firmes_document`; un externo nunca firma en prueba; nada se bloquea por la firma. **Lo emitido no se reescribe**; solo en
-modo test el super_admin lo regenera con los datos de la Fundació de ahora (`regenerar_documents_fundacio`:
-versión n+1, salta los firmados; Configuració › Fundació).
+**Sistema documental** — **el número pertenece a la fila, no al fichero**: `siguiente_numero(serie, ejercicio)` dentro de
+la transacción que crea la fila (sin `sequence`). `documentos` (polimórfica, `modo` real/prueba, huellas `sha256_datos`
+—la impresa— y `sha256_fichero`, **inmutable por trigger**, sin borrado salvo los reinicios de §6), `documento_envios`,
+`plantillas_documento` (versionado, congelado al emitir), `enlaces_token` (solo el hash), `evidencias`,
+`parametros_documentales` (fila única, **provisional**: bloquea el modo real); buckets `documentos`/`activos` sin políticas
+(descarga por Edge Function), `fotos-ofertes` con las suyas. **Cinco columnas fuera del GRANT de SELECT**:
+`enlaces_token.token_hash/codigo_hash`, `evidencias.documento_identidad`, `parametros_documentales.apoderada_dni`,
+`documentos.envio` → `select('*')` da `42501`; toda columna nueva de `documentos` nace sin SELECT. **Firma**: versión
+n+1 `subtipo='signat'`, mismo `sha256_datos` (`firmes_document`); un externo nunca firma en prueba; nada se bloquea por la
+firma. **Lo emitido no se reescribe** (en modo test, `regenerar_documents_fundacio`).
 
 **Albaranes** (`albaranes`, `albaran_lineas`: REC · ENT · OPE solo heredado; solo `kg_validados` cuenta; sin importe;
 borrador→emitido→entregado→confirmado→conciliado, anulado, `R-`). 🔴 **Un REC por recogida** (fase 3, `context/04`):
@@ -208,14 +177,10 @@ criterio); reparto 1:1 por REC (heredado, en proporción) y se descarta lo no ce
 (`cierres_ejercicio`, `cierres_donante`, `datos_182()`), **intervalo** y **oferta** (`cierres_periodo`,
 serie `CDP`); el anual sustituye a los parciales. **CT retirado**. **Certificado de recepción**
 (`cierres_receptor`, serie `CR`, sin importes).
-**Diagnóstico y plan** (A1, A3; `context/04`): **`diagnostics`, uno por productor que se sobrescribe** (D1: cabecera,
-notas, `complet`/`falten`, `actualitzat_*`) y **excedentes en tablas propias** (A3, D7): `diagnostic_productes` →
-`diagnostic_excedents` (principal × `causas.codigo`: frecuencia, kg —P7—, gestión actual, destinos = modalidades,
-`detall`) → `diagnostic_accions` (una por destino, estado y nota que ve la organización). Solo lectura por RLS; escribe
-el equipo por RPC (D5). Un principal que deja de serlo **conserva** su bloque, que no cuenta para `complet` (en vivo:
-`diagnostic_falten_productor`). **Cuestionario y plan básico, fuera de la base** (174/175;
-D4): quedan los emitidos; el plan es el **expediente** (`expedients_prevencion` + `diagnostic_id`). Impacto:
-`impacte_*` sobre kilos conciliados.
+**Diagnóstico y plan** (A1, A3; `context/04`): **`diagnostics`, uno por productor** que se sobrescribe; excedentes en
+`diagnostic_productes` → `diagnostic_excedents` (principal × causa) → `diagnostic_accions` (una por destino). Solo
+lectura por RLS; escribe el equipo por RPC (D5). Cuestionario y plan básico, fuera (174/175); el plan es el
+**expediente** (`expedients_prevencion`). Impacto: `impacte_*` sobre kilos conciliados.
 
 **Borrado de una ficha: una sola puerta, `borrar_ficha_completa()`** (`es_super_admin()`; detalle en `context/04`):
 `22023 bloqueig_esborrat: <codis>` si hay ofertas, documentos, albaranes, cierres o expedientes con número; si no,
@@ -273,6 +238,10 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
 - **Operació realitzada (3.7)**: `registrar_operacio_realitzada(p_productor, p_producto, p_kg, p_data, p_modalitat,
   p_destinataris, p_destins, …)` (`pot_aprovar`, con sesión) registra en un acto: oferta `origen='registre'` → asignación →
   recogida validada con la fecha real → destinos; solo ejercicio en curso y fuera de periodo certificado; sin avisos.
+- 🔴 **Fecha pasada (3.5.D, 30-11)**: con sesión del equipo, la disponibilidad, la asignación y la recogida admiten días
+  pasados del ejercicio en curso fuera de periodo certificado (interna `comprova_data_operativa` → `fora_exercici`·
+  `periode_certificat`); externos, `hora_passada` como siempre. Sin avisos (`registre_posteriori`); precio del mes real
+  (`repreu_canalitzacio_mes`). `proposar_canvis` no lo admite (`context/04bis`).
 - **Multiproducto** (`context/04bis`; todo o nada, cada línea por su puerta de siempre, `detail` JSON con la línea):
   `crear_disponibilitat` (servidor), `ofertes_disponibilitat`, `manifestar_interes_multiple[_assistit]`, `assignar_directe_multiple`,
   `resoldre_sollicitud`, `registrar_recollida_multiple` (`no_recollit` anula) y `validar_recollides_sollicitud`.
@@ -367,6 +336,8 @@ Lo que manda hoy, en una línea cada uno:
   (`productes` solo con ≥2); `DisponibilitatMultiproducte`, Mercat `?disponibilitat=`, solicitud en Aprovacions,
   `?recollida=<sollicitud>` y «Valida totes» (`lib/altaMultiproducte.ts`, `lib/sollicitudMultiproducte.ts`).
 - **Registrar operació realitzada** (3.7): `DialegOperacioRealitzada` → la RPC con la sesión; `BadgeRegistrePosteriori`.
+  **Registro a posteriori** (3.5.D): para el equipo, los selectores de fecha empiezan el 1 de enero (`lib/datesPassades.ts`)
+  y `AvisPosteriori` lo dice; fuera de la disponibilidad, solo avisa.
 - **Días de recogida** (fase 4): con `dies_recollida`, `CampsRecollida` solo ofrece esos días (`lib/diesRecollida.ts`;
   el equipo, `nomesAvisa`); `EditorDiesFranges` en la ficha y en el lugar nuevo del alta; la oferta solo marca los días del lugar.
   **Selectores predictivos** (`SelectorEntitat`) y buscador en Aprovacions, Tancament y Plans; «Transformació en obrador» = `maquila`.
@@ -417,7 +388,7 @@ un alta manda el acceso por correo (`enviar-acceso`).
   `select`; **la lista de columnas de un `.select()` va en un solo literal**. `.in()` largo: `perLots()`.
 - Migraciones `AAAAMMDDHHMMSS_desc.sql`, nunca editar una aplicada; **su número es el del
   fichero** (`aplicar-migracion.ts` lo registra así; `apply_migration` del MCP no se usa).
-  Compatibles hacia atrás con el frontend publicado. Última: `20270622100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
+  Compatibles hacia atrás con el frontend publicado. Última: `20270622200000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
 - **Una sola rama en git (`main`) y en Supabase** (branching desactivado: las Edge Functions
   **no se despliegan con el push**).
 - El CLI dentro del sandbox necesita `HOME` escribible y `api.supabase.com` permitido; `db push`
@@ -540,10 +511,10 @@ git config core.hooksPath .githooks            # una vez por clon
 altas y checklist de ficha; 10 **datos reales de la Fundación** en `parametros_documentales`
 (Configuració › Fundació); 11 textos legales; 12 casar `municipio_ine` de las ubicaciones; 13 a qué causa nueva van FC y GD.
 
-**Deuda abierta (111 vivas; siguiente: 221; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
+**Deuda abierta (112 vivas; siguiente: 222; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
 **138** · **143** · **146** · **149** · **151-156** · **157-164** (flecos de la firma) · **165-167** y **171** (importador) ·
 **169** (cambio de correo) · **170** · **172**/**179** (`drop` pendientes) · **173** · **181-189** · **191** · **192** (modelo
-heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220**.
+heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220**. Decisión con precio nueva: **221** (enero).
 Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 **133·134** (frenos), **137**, **141**, **148**. El resto (entradas 4–116), en §12bis.
 
@@ -552,10 +523,10 @@ Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 ## 13. Al terminar cualquier cambio
 
 1. **`npm run check`** en verde (tipos, `lint`, `vitest run`, `deno check`, `deno test` del PDF).
-   **Referencia: 2.622 de Vitest (119 ficheros, 1 saltada) + 65 de Deno.**
+   **Referencia: 2.634 de Vitest (120 ficheros, 1 saltada) + 65 de Deno.**
 2. `npm run build` si toca `src/`.
 3. `deno run -A scripts/comprobar-rls.ts` si toca datos, políticas o roles.
-   **Referencia: clon 2.668/2.668 y 43 sin datos (25-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
+   **Referencia: clon 2.682/2.682 y 43 sin datos (30-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
 4. E2E de lo tocado contra el clon (`tests/e2e/*.e2e.ts`; el circuito: `circuit-tomaquet`).
 5. Publicar con `/publicar` (base → funciones → frontend).
 6. Estilos solo con tokens; un token nuevo va a `tokens.json`, `index.css` y `preview.html`.

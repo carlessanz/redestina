@@ -157,6 +157,7 @@ apuntarían a la nada. Un número retirado no se reutiliza jamás.
 
 ⚠️ **25-11-2026 (plan DIC 26, fase 5, `20270619100000`…`100300`): se abren de la 207 a la 212** (flecos de la operación registrada a posteriori): **104 vivas** y la siguiente es la 213.
 
+⚠️ **30-11-2026 (feedback Dani & Sebas, fase 2, `20270622200000`): se abre la 221** (enero y diciembre): **112 vivas** y la siguiente es la 222.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 1, `20270622100000`): se abre la 220**: **111 vivas** y la siguiente es la 221.
 ⚠️ **25-11-2026 (plan DIC 26, fase 6, `20270620100000`…`100600`): se abren de la 213 a la 219** (flecos del multiproducto y dos pruebas SQL antiguas) y se cierra la 208: **110 vivas** y la siguiente es la 220.
 
@@ -1055,3 +1056,7 @@ Las 131-135 y la 137 son **decisiones de producto o de política**, no defectos 
 220. **`registrar_desti_final` nunca baja el estado**: sobre una `bloqueada` cuyos destinos externos se reducen puede
      quedarse `bloqueada` con kg sin destino (visto el 30-11-2026 al cerrar el punto 4.5, `20270622100000`). Arreglo:
      delegar la transición en `recalcula_estat_excedent()`. Precio: poco; no se ha visto en uso real.
+221. **En enero no se pueden registrar recogidas de diciembre** (decisión con precio, 30-11-2026, `20270622200000`): el
+     registro a posteriori del equipo solo admite el ejercicio en curso (`comprova_data_operativa` → `fora_exercici`), como
+     acordó Carles. Si molesta, se abre el ejercicio anterior mientras no esté cerrado (sin `cierres_ejercicio`). Precio: poco
+     en la base (una condición), pero es una decisión de negocio sobre el cierre.

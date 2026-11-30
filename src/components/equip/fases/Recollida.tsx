@@ -20,7 +20,8 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { useT } from '../../../lib/i18n'
-import { kg as fmtKg, dataHora } from '../../../lib/format'
+import { avuiLocal, kg as fmtKg, dataHora } from '../../../lib/format'
+import { esPassat, minDataHora } from '../../../lib/datesPassades'
 import { localDateTime } from '../../../lib/franja'
 import { estilEstatAlbara } from '../../../lib/albarans'
 import { fixaHoraRecollida } from '../../../lib/operacio'
@@ -30,6 +31,7 @@ import { clauErrorHora } from '../../../lib/registreRecollida'
 import { textError } from '../../../lib/textError'
 import { supabase } from '../../../lib/supabase'
 import { useDescarregaDocument } from '../../../hooks/useDescarregaDocument'
+import AvisPosteriori from '../../AvisPosteriori'
 import MissatgesDelPunt from '../../MissatgesDelPunt'
 import BotoAmbMotiu from '../../proces/BotoAmbMotiu'
 import DialegAssistit from '../DialegAssistit'
@@ -228,8 +230,10 @@ function Entrega({ c, ca, onRegistra }: { c: ContextFase; ca: CanalitzacioCanal;
             <Label htmlFor={`cd-hora-${ca.id}`} className="mb-1.5 block text-xs text-muted-foreground">
               {t('cfase.hora')}
             </Label>
-            <Input id={`cd-hora-${ca.id}`} type="datetime-local" value={hora}
+            {/* El equipo, desde el 1 de enero: registro a posteriori (fase 2 de diciembre). */}
+            <Input id={`cd-hora-${ca.id}`} type="datetime-local" value={hora} min={minDataHora(avuiLocal(), true)}
               onChange={(e) => setHora(e.target.value)} />
+            <AvisPosteriori visible={hora !== localDateTime(ca.data_hora_recollida) && esPassat(hora)} />
           </div>
           <Button variant="outline" className="h-11 w-full whitespace-normal sm:w-auto md:h-8"
             disabled={desant || !hora || hora === localDateTime(ca.data_hora_recollida)}

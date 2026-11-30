@@ -6,6 +6,9 @@
 //    las dos divergen, lo peor que pasa es que el botón deje pasar algo que la base rechaza
 //    con su código, y el diálogo lo enseña traducido.
 
+import { avuiLocal } from './format'
+import { foraExercici } from './datesPassades'
+
 export type ResultatRecollida = 'coincideix' | 'menys' | 'mes'
 
 export interface EntradaRegistre {
@@ -19,6 +22,11 @@ export interface EntradaRegistre {
   data: string | null
   /** «Ahora», inyectable para la prueba. */
   ara?: Date
+  /**
+   * Lo registra el EQUIPO (fase 2 del plan de diciembre, `20270622200000`): puede poner una fecha
+   * pasada, pero solo del ejercicio en curso (`fora_exercici`). La entidad, sin cambios.
+   */
+  equip?: boolean
 }
 
 /** Clave i18n del primer problema, o null si se puede enviar. */
@@ -30,6 +38,7 @@ export type ErrorRegistre =
   | 'rrec.err_motiu'
   | 'rrec.err_motiu_llarg'
   | 'rrec.err_data_futura'
+  | 'opr.err_fora_exercici'
 
 /** El número que ha escrito la persona, o null si no es un número válido. */
 export function llegeixKg(text: string): number | null {
@@ -50,6 +59,7 @@ export function validaRegistre(e: EntradaRegistre): ErrorRegistre | null {
   if (e.data) {
     const d = new Date(e.data)
     if (!Number.isNaN(d.getTime()) && d.getTime() > ara.getTime() + 5 * 60 * 1000) return 'rrec.err_data_futura'
+    if (e.equip && foraExercici(e.data, avuiLocal(ara))) return 'opr.err_fora_exercici'
   }
   if (e.resultat === 'coincideix') return null
   const kg = llegeixKg(e.kg)
@@ -193,7 +203,7 @@ export function campsAssistit(e: Pick<EntradaRegistre, 'resultat' | 'observacion
  * diferencia, el motivo es obligatorio también aquí (la base: `cal_motiu`).
  */
 export function validaRegistreAssistit(e: EntradaRegistre): ErrorRegistre | null {
-  return validaRegistre(e)
+  return validaRegistre({ ...e, equip: true })
 }
 
 /**
@@ -208,6 +218,9 @@ export const ERRORS_ASSISTIT: [string, string][] = [
   ['cal_motiu', 'rrec.err_motiu'],
   ['foto_aliena', 'rrec.err_foto_aliena'],
   ['hora_passada', 'rrec.err_hora_passada'],
+  // Fase 2 del plan de diciembre (20270622200000): el equipo, con una fecha pasada.
+  ['fora_exercici', 'opr.err_fora_exercici'],
+  ['periode_certificat', 'opr.err_periode_certificat'],
   ['cal_hora', 'rrec.err_cal_hora'],
   ['canalitzacio_inexistent', 'vrec.err_inexistent'],
   ['ja_validada', 'vrec.err_ja_validada'],

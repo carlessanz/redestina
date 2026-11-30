@@ -18,7 +18,8 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { useT } from '../../lib/i18n'
-import { kg as fmtKg } from '../../lib/format'
+import { avuiLocal, kg as fmtKg } from '../../lib/format'
+import { esPassat, minDataHora } from '../../lib/datesPassades'
 import { localDateTime } from '../../lib/franja'
 import { modalitatsOferta } from '../../lib/modalitats'
 import { comprovaConvenis } from '../../lib/aprovarResposta'
@@ -30,6 +31,7 @@ import { llegeixKg } from '../../lib/registreRecollida'
 import { resolSollicitud, textErrorMultiple } from '../../lib/sollicituds'
 import { cn } from '../../lib/utils'
 import type { Modalitat } from '../../types'
+import AvisPosteriori from '../AvisPosteriori'
 import { useConfirma } from '../DialegConfirma'
 import SelectorModalitat from '../SelectorModalitat'
 import BotoAmbMotiu from '../proces/BotoAmbMotiu'
@@ -260,8 +262,9 @@ export default function TargetaSollicitud({ sollicitudId, files, faltenDe, potAp
             {t('smp.recollida_comuna')}
           </Label>
           <Input id={`appr-sol-${sollicitudId}-rec`} type="datetime-local" className="h-11 text-base md:h-8 md:text-sm"
-            value={recollida} disabled={aprovades.length === 0}
+            value={recollida} disabled={aprovades.length === 0} min={minDataHora(avuiLocal(), true)}
             onChange={(e) => setRecollida(e.target.value)} />
+          <AvisPosteriori visible={aprovades.length > 0 && esPassat(recollida)} />
         </div>
         <BotoAmbMotiu className="h-11 w-full whitespace-normal sm:w-auto md:h-8" data-testid="appr-sollicitud-confirma"
           disabled={!potAprovar || ocupat} motiu={potAprovar ? undefined : t('appr.need_approver')}

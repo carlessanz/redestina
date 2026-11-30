@@ -50,7 +50,7 @@ export type OfertaInteres = Pick<Excedente, 'id' | 'modalitat' | 'kg_total' | 'p
   & Partial<Pick<Excedente, 'modalitats' | 'hora_recollida_inici' | 'hora_recollida_fi' | 'productor_id' | 'dies_recollida'>>
 
 /** Códigos de `assignar_directe()` que traduce `textError()` (antes que `clauErrorInteres()`). */
-const CODIS_DIRECTE = /^(cal_preu_acordat|cal_preu_acceptat|preu_invalid|ja_assignada|hora_passada)/
+const CODIS_DIRECTE = /^(cal_preu_acordat|cal_preu_acceptat|preu_invalid|ja_assignada|hora_passada|fora_exercici|periode_certificat)/
 
 interface Props {
   oferta: OfertaInteres

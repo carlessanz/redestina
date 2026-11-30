@@ -17,12 +17,20 @@
 // y pasa a ser un desplegable de los días de la disponibilidad con los que NO se recogen
 // deshabilitados, y una línea que dice cuáles sí: la base rechazaría los otros (`dia_fora_dies`).
 // El equipo (`nomesAvisa`) registra la realidad: conserva el calendario y solo ve un aviso.
+//
+// FECHAS PASADAS (fase 2 del plan de diciembre, 30-11-2026): el equipo elige desde el 1 de enero
+// del ejercicio y sin tope de disponibilidad (`20270622200000`): fuera de ella, solo un aviso; con
+// la recogida ya pasada, la nota «Registre a posteriori» (la base no avisa a la entidad). La
+// entidad, como siempre: de hoy a `disponible_hasta`.
 
 import { useT } from '../lib/i18n'
 import { avuiLocal } from '../lib/format'
 import { horesDins } from '../lib/franja'
 import { diaPermes, normalitzaDies, opcionsDies } from '../lib/diesRecollida'
 import { textDia } from '../lib/sortides'
+import { foraDisponibilitat, minDia, recollidaPassada } from '../lib/datesPassades'
+import { dataCurta } from '../lib/format'
+import AvisPosteriori from './AvisPosteriori'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import Desplegable from './Desplegable'
@@ -61,6 +69,8 @@ export default function CampsRecollida({
   const opcions = restringeix ? opcionsDies(avui, disponibleFins, dies) : []
   const capPermes = restringeix && !opcions.some((o) => o.permes)
   const foraDies = dies.length > 0 && nomesAvisa && dia !== '' && !diaPermes(dia, dies)
+  const foraDisp = nomesAvisa && foraDisponibilitat(dia, disponibleFins)
+  const posteriori = nomesAvisa && recollidaPassada(dia, hora)
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div>
@@ -71,8 +81,8 @@ export default function CampsRecollida({
               valor: o.dia, text: `${t(`org.dia_${o.diaSetmana}`)} ${textDia(o.dia)}`, disabled: !o.permes,
             }))} />
         ) : (
-          <Input id={`${idPrefix}-dia`} type="date" value={dia} min={avui}
-            max={disponibleFins ? disponibleFins.slice(0, 10) : undefined}
+          <Input id={`${idPrefix}-dia`} type="date" value={dia} min={minDia(avui, nomesAvisa)}
+            max={!nomesAvisa && disponibleFins ? disponibleFins.slice(0, 10) : undefined}
             onChange={(e) => onDia(e.target.value)} />
         )}
         {restringeix && (
@@ -85,6 +95,11 @@ export default function CampsRecollida({
             {t('mk.dia_fora_avis', { dies: textDies })}
           </p>
         )}
+        {foraDisp && disponibleFins && (
+          <p className="mt-1 text-xs text-aviso" role="status" data-testid={`${idPrefix}-dia-fora-disp`}>
+            {t('mk.dia_fora_disp', { data: dataCurta(disponibleFins) })}
+          </p>
+        )}
       </div>
       <div>
         <Label htmlFor={`${idPrefix}-hora`} className="mb-1.5 block text-xs text-muted-foreground">{t('mk.hora_rec')}</Label>
@@ -92,6 +107,7 @@ export default function CampsRecollida({
           opcions={horesDins(inici, fi).map((h) => ({ valor: h, text: h }))} />
       </div>
       {ajuda && <p className="text-xs text-muted-foreground sm:col-span-2">{ajuda}</p>}
+      <AvisPosteriori visible={posteriori} className="mt-0 sm:col-span-2" />
     </div>
   )
 }

@@ -27,11 +27,13 @@ import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useT } from '../../lib/i18n'
 import { textError } from '../../lib/textError'
-import { kg as fmtKg } from '../../lib/format'
+import { avuiLocal, kg as fmtKg } from '../../lib/format'
+import { esPassat, minDataHora } from '../../lib/datesPassades'
 import { localDateTime } from '../../lib/franja'
 import { modalitatsOferta } from '../../lib/modalitats'
 import { aprovarResposta, comprovaConvenis, rebutjarResposta } from '../../lib/aprovarResposta'
 import type { Modalitat } from '../../types'
+import AvisPosteriori from '../AvisPosteriori'
 import { useConfirma } from '../DialegConfirma'
 import DialegMotiu from '../DialegMotiu'
 import SelectorModalitat from '../SelectorModalitat'
@@ -191,12 +193,16 @@ export default function FormulariAprovacio({
             className="h-11 md:h-8" onCanvi={setModalitat} />
         </label>
       )}
-      <label htmlFor={`${idPrefix}-rec`} className="flex flex-col gap-1 text-xs text-muted-foreground">
-        {t('appr.recollida')}
-        <Input id={`${idPrefix}-rec`} type="datetime-local"
-          className="h-11 w-48 text-base md:h-8 md:text-sm"
-          value={recollida} onChange={(e) => setRecollida(e.target.value)} />
-      </label>
+      <div className="flex flex-col">
+        <label htmlFor={`${idPrefix}-rec`} className="flex flex-col gap-1 text-xs text-muted-foreground">
+          {t('appr.recollida')}
+          {/* El equipo, desde el 1 de enero: registro a posteriori (fase 2 de diciembre). */}
+          <Input id={`${idPrefix}-rec`} type="datetime-local" min={minDataHora(avuiLocal(), true)}
+            className="h-11 w-48 text-base md:h-8 md:text-sm"
+            value={recollida} onChange={(e) => setRecollida(e.target.value)} />
+        </label>
+        <AvisPosteriori visible={esPassat(recollida)} className="max-w-48" />
+      </div>
       {ambPreuTriat && (
         <label htmlFor={`${idPrefix}-preu`} className="flex flex-col gap-1 text-xs text-muted-foreground">
           {t('od.rs_preu_venda')}

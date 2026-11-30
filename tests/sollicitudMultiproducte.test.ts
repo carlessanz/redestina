@@ -214,6 +214,12 @@ describe('la recogida real conjunta', () => {
   it('una fecha futura no vale', () => {
     expect(validaRecollidaMultiple([l('c1')], '2026-11-26T12:00:00Z', ara).perLinia).toEqual({ c1: 'rrec.err_data_futura' })
   })
+  it('el equipo puede poner una fecha pasada del ejercicio, no de otro año (fase 2 de diciembre)', () => {
+    expect(validaRecollidaMultiple([l('c1')], '2026-11-20T09:00:00Z', ara, true).perLinia).toEqual({})
+    expect(validaRecollidaMultiple([l('c1')], '2025-12-20T09:00:00Z', ara, true).perLinia).toEqual({ c1: 'opr.err_fora_exercici' })
+    // La entidad: lo decide la base (`data_anterior`).
+    expect(validaRecollidaMultiple([l('c1')], '2025-12-20T09:00:00Z', ara).perLinia).toEqual({})
+  })
   it('lo que viaja a registrar_recollida_multiple: solo las marcadas', () => {
     expect(liniesRecollida([
       l('c1', { motiu: 'tot bé' }),

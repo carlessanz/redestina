@@ -347,6 +347,8 @@ export function validaRecollidaMultiple(
   linies: readonly LiniaRecollida[],
   quan: string | null,
   ara: Date = new Date(),
+  /** Lo registra el equipo: fecha pasada sí, pero del ejercicio en curso (fase 2 de diciembre). */
+  equip = false,
 ): { perLinia: Record<string, ErrorRegistre | 'rrec.err_motiu_llarg'>; general: string | null } {
   const perLinia: Record<string, ErrorRegistre | 'rrec.err_motiu_llarg'> = {}
   const marcades = linies.filter((l) => l.resultat !== '')
@@ -358,7 +360,7 @@ export function validaRecollidaMultiple(
     }
     const e = validaRegistre({
       resultat: l.resultat === 'inferior' ? 'menys' : l.resultat === 'superior' ? 'mes' : 'coincideix',
-      kg: l.kg, kgAssignats: l.kgAssignats, observacions: l.motiu, data: quan, ara,
+      kg: l.kg, kgAssignats: l.kgAssignats, observacions: l.motiu, data: quan, ara, equip,
     })
     if (e) perLinia[l.canalizacion_id] = e
   }

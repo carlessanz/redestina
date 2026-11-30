@@ -2169,3 +2169,10 @@ Un solo producto funciona exactamente igual.
   `sortida_trobada` por línea.
 - Fixture: `scripts/crear-multiproducte-prova.ts` (idempotente, solo `TEST-*`/`es_test`; `D-261125-OFE-1` en el clon).
 - Prueba con rollback: `scripts/sql/prova-multiproducte.sql`.
+
+## Compactación del canónico (30-11-2026)
+
+Al comprimir §4 de `AGENTS.md` salieron de allí estos detalles, que solo vivían en el canónico:
+- Fichas: `tipus_activitat[]` y `perfil_receptor` jsonb; los iconos de `productos` están en `public/icones-productes/`.
+- La naturalesa efectiva se calcula en el cliente con `naturalesaEfectiva()` (solo cuenta la confirmada).
+- `productores`/`entidades`: `poblacion` siempre es un municipio; si no casa, el texto va a `ubicacio`.

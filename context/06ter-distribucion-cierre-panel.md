@@ -3022,3 +3022,23 @@ Plan: Drive `3. Claude Code/2026-11-30-plan-modificaciones-feedback-dani-sebas.m
 - **Multiproducto visible**: `DialegNovaOfertaAssistida` pregunta «Un producte / Diversos productes» tras elegir la
   productora (`dnoa-tipus-un`/`-diversos`); con varios, `FormulariNovaOferta` (prop `multiproducte`) pone
   `AltresProductes` en el bloque «Producte» con una fila vacía y el aviso `avis-multiproducte`. Mismo cuerpo a `crear-oferta`.
+
+### Feedback Dani & Sebas, fase 2: registro a posteriori (30-11-2026)
+
+- `src/lib/datesPassades.ts` (puro, con test):
+  - `minDia(avui, equip)` y `minDataHora`: devuelven el 1 de enero para el equipo y hoy para el resto.
+  - `esPassat` (con 1 h de margen, como la base), `recollidaPassada`, `foraExercici` y `foraDisponibilitat`.
+- `AvisPosteriori` (`data-testid="avis-posteriori"`, `role="status"`) muestra «Registre a posteriori: no s'avisarà l'entitat».
+  En el alta, el texto es «Data ja passada: l'oferta es registra a posteriori».
+- Dónde se aplica:
+  - `FormulariNovaOferta` (alta asistida y edición);
+  - `CampsRecollida` con `nomesAvisa`: sin `max`, y con el aviso `…-dia-fora-disp` si cae fuera de la disponibilidad;
+  - `AccionsAssignacio`, `FormulariAprovacio`, `TargetaSollicitud` y `fases/Recollida`;
+  - `RegistraRecollida` en modo asistido y `DialegRecollidaMultiproducte`;
+  - `registreRecollida.ts` (`equip`; otro año → `opr.err_fora_exercici`).
+- Errores `fora_exercici` y `periode_certificat`: reutilizan `opr.err_*` en todos los mapas de errores.
+- El Mercat de la entidad no cambia: de hoy a `disponible_hasta`. Tampoco `PropostaCanvis`.
+- E2E: `tests/e2e/dates-passades.e2e.ts`.
+  - El caso (a), que se salta del 1 al 3 de enero, recorre alta → asignación → recogida en el pasado y comprueba los albaranes
+    con la fecha real y 0 avisos.
+  - El caso (b) comprueba que la entidad no puede elegir un día pasado.

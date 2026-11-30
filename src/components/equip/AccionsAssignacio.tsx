@@ -19,11 +19,13 @@ import { Ban, Euro, Pencil } from 'lucide-react'
 import { toast } from 'sonner'
 import { useT } from '../../lib/i18n'
 import { textError } from '../../lib/textError'
-import { kg as fmtKg, preu as fmtPreu } from '../../lib/format'
+import { avuiLocal, kg as fmtKg, preu as fmtPreu } from '../../lib/format'
+import { esPassat, minDataHora } from '../../lib/datesPassades'
 import { localDateTime } from '../../lib/franja'
 import { anularAssignacio, fixarPreuAcordat, modificarAssignacio } from '../../lib/canalitzacio'
 import type { DatesValidacio } from '../../lib/registreRecollida'
 import type { Canalizacion } from '../../types'
+import AvisPosteriori from '../AvisPosteriori'
 import BotoIcona from '../BotoIcona'
 import DialegMotiu from '../DialegMotiu'
 import { FilaCasella } from '../Casella'
@@ -227,8 +229,10 @@ function DialegModificaAssignacio({ obert, onObert, c, kgMaxim, idPrefix, onFet 
           </div>
           <div className="space-y-1.5">
             <Label htmlFor={`${idPrefix}-rec`}>{t('appr.recollida')}</Label>
-            <Input id={`${idPrefix}-rec`} type="datetime-local"
+            {/* Fecha pasada desde el 1 de enero: registro a posteriori (fase 2 de diciembre). */}
+            <Input id={`${idPrefix}-rec`} type="datetime-local" min={minDataHora(avuiLocal(), true)}
               value={rec} onChange={(e) => setRec(e.target.value)} />
+            <AvisPosteriori visible={esPassat(rec)} />
           </div>
         </div>
         <DialogFooter>

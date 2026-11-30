@@ -49,6 +49,8 @@ import { Check, ChevronDown, ExternalLink, Lock, MapPin, Plus, Trash2 } from 'lu
 import { toast } from 'sonner'
 import { useT } from '../lib/i18n'
 import { avuiMadrid } from '../lib/format'
+import { esPassat, minDia } from '../lib/datesPassades'
+import AvisPosteriori from './AvisPosteriori'
 import { textError } from '../lib/textError'
 import { varietatSemblaQuantitat } from '../lib/validacio'
 import { cn } from '../lib/utils'
@@ -1199,11 +1201,17 @@ export default function FormulariNovaOferta({
         // da ISO (aaaa-mm-dd) y lo que se guarda y viaja es «dd/mm/aaaa»: es lo que entiende
         // `parseDisponibleFins()` en el servidor. Por defecto, hoy + 2 días (17-11-2026).
         if (campo.clave === 'disponible_fins') {
+          // Fase 2 del plan de diciembre (30-11-2026): el equipo (alta asistida y edición)
+          // registra a posteriori, desde el 1 de enero; el productor, desde hoy como siempre.
+          const iso = ddmmaaaaAIso(String(valor ?? ''))
           return (
-            <Input id={id} name={campo.clave} type="date" aria-invalid={invalid}
-              min={avuiMadrid()}
-              value={ddmmaaaaAIso(String(valor ?? ''))}
-              onChange={(e) => set(campo.clave, isoADdmmaaaa(e.target.value))} />
+            <>
+              <Input id={id} name={campo.clave} type="date" aria-invalid={invalid}
+                min={minDia(avuiMadrid(), esEquip)}
+                value={iso}
+                onChange={(e) => set(campo.clave, isoADdmmaaaa(e.target.value))} />
+              <AvisPosteriori visible={esEquip && esPassat(iso)} clau="post.avis_oferta" />
+            </>
           )
         }
         if (campo.format === 'franja') {

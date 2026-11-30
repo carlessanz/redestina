@@ -1017,3 +1017,25 @@ super_admin activo → si no `42501`; `22023 rol_invalid`; candado `pg_advisory_
 `usuario_roles_no_membre`). Inserta `usuario_roles` (`otorgado_por = p_autor`) y `equip_rols_hist` (`accio='alta'`,
 `rol_abans` null, `rol_despres`, `per`/`per_email` del autor). `equip_rols_hist.accio` admite `alta` desde esta migración;
 `equip_auditoria()` la devuelve tal cual y la interfaz la pinta con `eq.h_alta`.
+
+## Fechas pasadas para el equipo (3.5.D, 30-11-2026, `20270622200000`)
+
+Acordado en la reunión del 30-11: no hay un formulario nuevo de «recogida ya realizada». Toda recogida cuelga de una oferta y
+de su asignación, y lo que se desbloquea son las **fechas pasadas**, solo para el equipo.
+
+- **Internas nuevas** (sin `execute` para `authenticated`):
+  - `comprova_data_operativa(p_data date, p_productor uuid, p_entitats uuid[])` lanza `22023 fora_exercici` si la fecha no es
+    del ejercicio en curso y `22023 periode_certificat` si cae en un periodo ya certificado del productor o de alguna entidad.
+    Es la misma regla que ya usaba `registrar_operacio_realitzada` (3.7), que ahora la llama.
+  - `repreu_canalitzacio_mes(p_canalizacion uuid, p_mes date)` revalora la canalización con el precio del mes real (D2).
+    Sin ella, una recogida del mes pasado se valoraba con el mes en que se creó la asignación.
+- **Funciones que la usan con sesión del equipo** (`auth.uid() is not null and es_intern()`): `comprova_hora_recollida` (drop +
+  create con `p_entidad default null`), `comprova_interes`, `aprova_resposta_intern`, `modificar_assignacio`,
+  `fixar_hora_recollida` y `registrar_recollida_escriu`. Externos y `service_role` siguen igual (`hora_passada`).
+- **Sin avisos**: si la fecha ya pasó, la escritura va con `redestina.registre_posteriori='on'`. Así no salen `interes_aprovat`,
+  `sortida_trobada`, `sollicitud_resolta`, `recollida_canviada`, `kg_assignats_canviats` ni `recollida_per_registrar`.
+- **Aprobar sin hora** una solicitud cuya fecha ya pasó cuenta como registro a posteriori (antes daba error).
+- `marcar_excedentes_vencidos` usa `greatest(disponible_hasta, created_at::date)`. Así, una oferta dada de alta hoy con
+  disponibilidad pasada no pasa a `no_colocada` antes de asignarse.
+- **`proposar_canvis` y `respondre_proposta` no lo admiten**: proponer a la entidad una fecha pasada no tiene sentido.
+- Prueba: `scripts/sql/prova-dates-passades.sql` (37 ok). El arnés tiene dos «denegar» nuevos para las internas.

@@ -27,7 +27,8 @@ import { useState } from 'react'
 import { Loader2, PackageCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { useT } from '../lib/i18n'
-import { kg as fmtKg } from '../lib/format'
+import { avuiLocal, kg as fmtKg } from '../lib/format'
+import { esPassat, minDataHora } from '../lib/datesPassades'
 import { localDateTime } from '../lib/franja'
 import { textError } from '../lib/textError'
 import { pujarDocumentExtern } from '../lib/documents'
@@ -40,6 +41,7 @@ import {
 } from '../lib/registreRecollida'
 import type { ResultatRecollida } from '../lib/registreRecollida'
 import { cn } from '../lib/utils'
+import AvisPosteriori from './AvisPosteriori'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -275,7 +277,10 @@ export default function RegistraRecollida({
         )}
         <div className="space-y-1.5">
           <Label htmlFor={`rrec-data-${mode}`}>{t('rrec.data')}</Label>
-          <Input id={`rrec-data-${mode}`} type="datetime-local" value={data} onChange={(e) => setData(e.target.value)} />
+          {/* El equipo (asistido) registra a posteriori desde el 1 de enero (fase 2 de diciembre). */}
+          <Input id={`rrec-data-${mode}`} type="datetime-local" value={data} onChange={(e) => setData(e.target.value)}
+            min={minDataHora(avuiLocal(), assistit)} />
+          <AvisPosteriori visible={assistit && esPassat(data)} />
         </div>
         <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor={`rrec-obs-${mode}`}>{etiquetaObs}</Label>

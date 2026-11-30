@@ -573,6 +573,10 @@ export function clauErrorInteres(missatge: string | null | undefined): {
   }
   // 1A: una entidad inactiva no muestra interés (ni desde el Mercat ni en asistido).
   if (m.startsWith('entitat_inactiva')) return { clau: 'org.err_entitat_inactiva' }
+  // Fase 2 del plan de diciembre (20270622200000): el equipo con una fecha pasada fuera del
+  // ejercicio o dentro de un periodo ya certificado. Mismos textos que «Registrar operació».
+  if (m.includes('fora_exercici')) return { clau: 'opr.err_fora_exercici' }
+  if (m.includes('periode_certificat')) return { clau: 'opr.err_periode_certificat' }
   if (m.includes('sense_conveni')) return { clau: 'mk.err_sense_conveni' }
   if (m.startsWith('cal_modalitat')) return { clau: 'mk.err_cal_modalitat' }
   if (m.startsWith('albara_pendent')) return { clau: 'mk.err_albara_pendent' }

@@ -138,7 +138,7 @@ export function textErrorMultiple(
   if (context === 'interes' || context === 'resolucio') {
     // `textError` conoce los de `aprova_resposta_intern`/`assignar_directe` (`cal_preu_acordat`,
     // `sense_conveni`, `cal_modalitat`…); lo demás es de `comprova_interes()`.
-    if (/^(cal_preu_acordat|cal_preu_acceptat|preu_invalid|ja_assignada|hora_passada)/.test(r.missatge)) return textError(t, r)
+    if (/^(cal_preu_acordat|cal_preu_acceptat|preu_invalid|ja_assignada|hora_passada|fora_exercici|periode_certificat)/.test(r.missatge)) return textError(t, r)
     const e = clauErrorInteres(r.missatge)
     if (e.clau !== 'c.error') return t(e.clau, e.vars)
   }

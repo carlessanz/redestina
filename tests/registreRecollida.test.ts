@@ -53,6 +53,20 @@ describe('validaRegistre', () => {
     expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2026-10-17T10:04:00Z' })).toBeNull()
     expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2026-10-17T11:00:00Z' })).toBe('rrec.err_data_futura')
   })
+  it('el equipo registra a posteriori, pero solo dentro del ejercicio (fase 2 de diciembre)', () => {
+    // Una fecha de hace días: el receptor y el equipo, sin problema aquí (la base pone el límite
+    // del receptor, `data_anterior`).
+    expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2026-10-10T08:00:00Z' })).toBeNull()
+    expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2026-10-10T08:00:00Z', equip: true })).toBeNull()
+    expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2026-01-02T08:00:00Z', equip: true })).toBeNull()
+    // El año anterior: solo el equipo lo ve aquí (el receptor se lo dirá la base).
+    expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2025-12-15T08:00:00Z', equip: true })).toBe('opr.err_fora_exercici')
+    expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2025-12-15T08:00:00Z' })).toBeNull()
+    // `validaRegistreAssistit` es el equipo.
+    expect(validaRegistreAssistit({ ...base, resultat: 'coincideix', data: '2025-12-15T08:00:00Z' })).toBe('opr.err_fora_exercici')
+    // La futura sigue mandando.
+    expect(validaRegistre({ ...base, resultat: 'coincideix', data: '2026-10-17T11:00:00Z', equip: true })).toBe('rrec.err_data_futura')
+  })
   it('la diferencia se calcula frente a lo asignado', () => {
     expect(diferenciaKg({ resultat: 'menys', kg: '95,5', kgAssignats: 100 })).toBe(-4.5)
     expect(diferenciaKg({ resultat: 'coincideix', kg: '', kgAssignats: 100 })).toBe(0)
@@ -158,6 +172,10 @@ describe('el modo asistido', () => {
     expect(clauErrorAssistit('ja_registrada', '22023')).toBe('rrec.err_ja_registrada')
     expect(clauErrorAssistit('kg_no_menys', '22023')).toBe('rrec.err_no_menys')
     expect(clauErrorAssistit('otra cosa', null)).toBeNull()
+    // Fase 2 de diciembre: los dos límites del equipo con una fecha pasada.
+    expect(clauErrorAssistit('fora_exercici: nomes es poden registrar operacions de l\'exercici 2026', '22023')).toBe('opr.err_fora_exercici')
+    expect(clauErrorAssistit('periode_certificat: …', '22023')).toBe('opr.err_periode_certificat')
+    expect(clauErrorHora('fora_exercici: …', '22023')).toBe('opr.err_fora_exercici')
   })
   it('fijar la hora: pasada, sin hora y ya registrada', () => {
     expect(clauErrorHora('hora_passada: la recollida no pot ser en el passat', '22023')).toBe('rrec.err_hora_passada')

@@ -25,7 +25,8 @@ import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase } from '../lib/supabase'
 import { useT } from '../lib/i18n'
-import { dataHora, kg as fmtKg } from '../lib/format'
+import { avuiLocal, dataHora, kg as fmtKg } from '../lib/format'
+import { esPassat, minDataHora } from '../lib/datesPassades'
 import { localDateTime } from '../lib/franja'
 import { estatValidacio, llegeixKg } from '../lib/registreRecollida'
 import {
@@ -34,6 +35,7 @@ import {
 } from '../lib/sollicitudMultiproducte'
 import { registraRecollidaMultiple, textErrorMultiple, validaRecollidesSollicitud } from '../lib/sollicituds'
 import { cn } from '../lib/utils'
+import AvisPosteriori from './AvisPosteriori'
 import Desplegable from './Desplegable'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -142,7 +144,7 @@ export default function DialegRecollidaMultiproducte({ sollicitudId, equip, onTa
     if (!sollicitudId) return
     setIntentat(true)
     const llista = registrables.map((c) => linies[c.id]).filter(Boolean)
-    const v = validaRecollidaMultiple(llista, quanIso)
+    const v = validaRecollidaMultiple(llista, quanIso, new Date(), equip)
     const errs: Record<string, string> = {}
     for (const [id, clau] of Object.entries(v.perLinia)) errs[id] = t(clau)
     setErrors(errs)
@@ -263,8 +265,12 @@ export default function DialegRecollidaMultiproducte({ sollicitudId, equip, onTa
 
             <div>
               <Label htmlFor="smp-rec-quan" className="mb-1.5 block text-xs text-muted-foreground">{t('smp.rec_quan')}</Label>
+              {/* El equipo registra a posteriori desde el 1 de enero (fase 2 de diciembre); la
+                  entidad, como siempre (la base le pone su límite: `data_anterior`). */}
               <Input id="smp-rec-quan" type="datetime-local" className="h-11 text-base md:h-8 md:text-sm"
+                min={minDataHora(avuiLocal(), equip)}
                 value={quan} onChange={(e) => setQuan(e.target.value)} />
+              <AvisPosteriori visible={equip && esPassat(quan)} />
             </div>
 
             <p className="rounded-md bg-aviso-fondo p-3 text-sm text-aviso">
