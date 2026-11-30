@@ -1074,3 +1074,74 @@ en `message`.
 
 **Producción**: el frontend publicado llama a las funciones rehechas con argumentos con nombre y sigue resolviendo, pero
 PostgREST tiene que recargar la caché de esquema tras aplicar la migración.
+
+## Espigolades (30-11-2026, `20270624100000`)
+
+Todas `security definer`. Errores `22023` en este orden, después del `42501`.
+
+| RPC | Quién | Devuelve | Errores |
+| --- | --- | --- | --- |
+| `desar_projecte_subvencio(p_id uuid default null, p_codi, p_nom, p_actiu boolean default null)` | `pot_aprovar` | `{id, codi, nom, actiu, nou}` | `projecte_inexistent`, `cal_codi`, `cal_nom`, `codi_llarg`, `nom_llarg`, `codi_duplicat` |
+| `esborrar_projecte_subvencio(p_id)` | `pot_aprovar` | `{id, accio: esborrat·desactivat, usos}` | `projecte_inexistent` |
+| `desar_dades_espigolada(p_excedente, p_projecte, p_entitat_social, p_totals, p_nous, p_homes, p_dones, p_observacions)` | `es_intern` | la fila | `oferta_inexistent`, `no_es_espigolada`, `projecte_inexistent`, `projecte_inactiu`, `entitat_inexistent`, `entitat_no_social`, `participants_incoherents`, `observacions_llargues` |
+| `fixar_responsable_oferta(p_excedente, p_responsable)` | `es_intern` | `{excedente_id, responsable_id, responsable_nom}` | `oferta_inexistent`, `cal_responsable`, `responsable_no_equip` |
+| `espigolades_llistat(p_filtres jsonb, p_limit 1..500, p_offset)` | `es_intern` | `{total, totals, files[sortides[]]}` | `filtre_invalid`, `filtre_desconegut`, `estat_invalid`, `rang_invertit`, `limit_invalid`, `offset_invalid` |
+
+- **Sin sesión** (`service_role`) todas pasan la guarda. Las tablas no admiten escritura directa (sin GRANT → `42501`).
+- **`desar_projecte_subvencio`**: sin `p_id` es un alta (`p_actiu` null = activo); con `p_id`, una edición (`p_actiu` null
+  no lo toca).
+- **`desar_dades_espigolada` guarda el estado COMPLETO**: null vacía el campo, como `desar_excedents_diagnostic`. La ficha
+  manda siempre el formulario entero. No hay restricción por estado de la oferta (se corrigen también las cerradas).
+- **`espigolades_llistat`**:
+  - Filtros: `desde`, `hasta` (sobre `data`), `projecte[]`, `responsable[]`, `productor[]`, `comarca[]`, `estat[]`,
+    `cerca` (sin acentos) y `sense_participants`.
+  - Excluye `esborrany` y `cancelada` por defecto. Orden: `data desc`.
+  - `data` es la primera salida no anulada; si no la hay, la fecha de la jornada, `disponible_desde` o el alta.
+  - Lee las salidas de `sortides_base(p_tipus_operacio => 'espigolada')`, con `estat_recollida_canalitzacio`; no hay lógica
+    duplicada.
+  - `kg_canalitzats` = Σ `kg_confirmados`; `kg_conciliats` = Σ `kg_recollits` conciliados.
+- La lista de responsables posibles se lee de `perfiles` + `usuario_roles` (RLS del equipo); no hay RPC de opciones.
+
+## Entrades i sortides analizable (fase 5, 30-11-2026, `20270625100000`)
+
+Por qué: la Fundació quiere usar Entrades i sortides en lugar de las tablas dinámicas del ARA. Pide un panel lateral de
+filtros tipo tienda online (multiselección combinable con contadores), columnas a elegir y un Excel con solo lo filtrado.
+
+**Internas, sin EXECUTE para sesiones**
+- `sortides_filtres_norm(p_filtres)` es el único sitio que valida y normaliza los filtros: quita repetidos, deja los uuid en
+  forma canónica, y una lista vacía, un texto en blanco o un null equivalen a «sin filtro».
+- `sortides_files(p_filtres default '{}')` (`security invoker`) da una fila por salida:
+  - las 30 columnas de `sortides_base`, en el mismo orden;
+  - `causa_nom`, `subcausa_*`, `familia` (de `productos.familia`), `responsable_*`, `projecte_*`, `envasos_propietari`,
+    `retorn_envasos`, `coste_kg` (de la canalización, D2; nunca `productos.eur_kg`) y `valor_cost` = round(kg_recollits ×
+    coste_kg, 2);
+  - **`falla text[]`**: las dimensiones que la fila no cumple, en este orden fijo: `periode, ofertant, receptor, producte,
+    familia, zona, modalitat, tipus_operacio, estat, causa, responsable, projecte, cerca`.
+- `sortides_base` pasa a ser su envoltorio, con la misma firma, los mismos códigos y una salida idéntica (comparada con
+  `except all` en las dos direcciones: 24 juegos de filtros y 242 salidas jsonb, 0 diferencias). `entrades_sortides`,
+  `_resum` y `espigolades_llistat` no cambian.
+
+**Filtros** (`p_filtres`, objeto jsonb)
+- Periodo: `desde`/`hasta` (fechas ISO, inclusivos, sobre `data_sortida`).
+- `cerca`: sin acentos, en los mismos campos de siempre (deuda 230).
+- Listas de uuid: `ofertant[]`, `receptor[]`, `responsable[]`, `projecte[]`.
+- Listas de texto: `producte[]`, `familia[]`, `zona[]`, `causa[]`.
+- Listas cerradas: `modalitat[]` (donacio·venda·maquila), `tipus_operacio[]` y `estat[]`.
+- Un `null` dentro de una lista no cerrada selecciona las filas sin valor. Sin filtro de `estat`, las anuladas no entran.
+
+**RPC del equipo** (todas `security definer`, `es_intern`, solo lectura)
+
+| RPC | Devuelve | Notas |
+| --- | --- | --- |
+| `sortides_llistat(p_filtres, p_ordre, p_limit 1..5000, p_offset)` | `{total, totals, files[]}` | Ordre `data_desc`·`data_asc`·`kg_desc`·`ofertant`·`receptor`·`producte`; `totals` = sortides, kg (= kg_sortida), kg_recollits, valor, valor_cost, ofertants, receptors, ofertes, espigolades, caixes |
+| `sortides_resum(p_filtres, p_per)` | `{per, total, grups[{clau, etiqueta, …}]}` | `p_per` mes·trimestre·any·modalitat·tipus_operacio·estat·producte·familia·comarca·causa·entitat·ofertant·responsable·projecte (`zona`/`receptor` son sinónimos); por fecha en orden cronológico; el resto, por kg descendente |
+| `sortides_facetes(p_filtres)` | `{<dim>: [{valor, etiqueta, n, kg, seleccionat}]}` | 11 dimensiones. Una fila cuenta para d si `falla ⊆ {d}`. La faceta `estat` cuenta también las anuladas. Una opción marcada sale aunque tenga `n:0` |
+
+**Errores, en orden**
+- `sortides_llistat`: `42501` → `filtre_invalid` (no es objeto) → `filtre_desconegut: <clau>` o `filtre_invalid` → uuid mal
+  formado → `modalitat_invalida`, `tipus_operacio_invalid`, `estat_invalid` → fecha mal formada → `rang_invertit` →
+  `limit_invalid` → `offset_invalid` → `ordre_invalid`.
+- `sortides_resum`: los de filtros y `per_invalid`. `sortides_facetes`: los de filtros.
+
+**Rendimiento** (5.611 canalizaciones sintéticas): entre 57 y 80 ms cada llamada. Arnés: `SORTIDES_ANALISI_*`. Prueba:
+`scripts/sql/prova-sortides-analisi.sql` (65 ok).

@@ -140,10 +140,16 @@ lugar, franja, `disponible_hasta`, `dies_recollida[]`, `espigolada_demanada` →
 → causa; columnas en `context/04`); `oferta_respuestas` (`estado` de la entidad × `aprovacio` del equipo, `proposada`;
 `canal`; `kg_solicitados/kg_aprovats`); `canalizaciones` (kg confirmados/reales/conciliados, `coste_kg` = **precio del mes
 del albarán**, D2; `data_hora_recollida`, `recollida_origen`; recogida protegida por trigger); `excedente_destins` +
-`destins_finals`; `excedentes_canvis`; `avisos` (los crean triggers); `intake_sessions`; `espigoladas`.
+`destins_finals`; `excedentes_canvis`; `avisos` (los crean triggers); `intake_sessions`; `espigoladas`. `excedentes.responsable_id`
+(equipo; trigger `excedentes_responsable`: cuenta del equipo activa o `responsable_no_equip`; vacío → quien valida o da de
+alta; entra en el traspaso de acciones; `crear-oferta` lo envía en el alta del equipo).
 
 **Multiproducto (fase 6)**: `disponibilitats` (`D-…`, `excedentes.disponibilitat_id`) y `sollicituds_recollida` (una entidad,
 una fecha; `sollicitud_id`). Solo agrupan: oferta, interés y canalización siguen siendo por producto; un aviso `sollicitud_resolta`.
+
+**Espigolades** (30-11, `20270624100000`; `context/04`): cuelgan de la oferta `tipus_operacio='espigolada'` (las jornadas
+heredadas salen con `jornada_heretada`, 192). Catálogo `projectes_subvencions` (el vaciado lo conserva) y `espigolada_dades`
+1:1 (proyecto, entidad **social** que acompaña, participantes con coherencia; en `v_ordre`). Solo equipo; GRANT solo SELECT.
 
 **Catálogos** (`context/04`): `productos`, `causas` (C1–C7) + `subcausas`, `factores_conversion`, `costes_producto`
 (referencia), **precios por mes** (D1: `preus_referencia` validado, cargas y observados; `preu_referencia_de()` valora,
@@ -238,7 +244,11 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
   (reemplaza el conjunto, conserva acciones) y `fixar_estat_accio` (A3).
   Lectura: `diagnostic_estat`, `diagnostic_datos` (la usa `diagnostic-pdf`). `fixar_lloc_principal` (A4).
 - **Entrades i sortides (6.7)**: `entrades_sortides(<9 filtros>, p_tipus_operacio, p_limit, p_offset)` y `…_resum(…, p_per)`,
-  del equipo, solo lectura; `p_modalitat` = la REAL (donacio·venda·maquila; `espigolada` aún = tipo, deuda 192); la fila, solo en la interna `sortides_base()`; el estado, `estat_recollida_canalitzacio()` (con `operacio_detall`).
+  del equipo, solo lectura (API heredada, deuda 229); `p_modalitat` = la REAL; el estado, `estat_recollida_canalitzacio()`.
+- **Sortides analizable (fase 5, `20270625100000`; `context/04bis`)**: `sortides_llistat(p_filtres, p_ordre, p_limit ≤5000,
+  p_offset)`, `sortides_resum(p_filtres, p_per)`, `sortides_facetes(p_filtres)` (contador por opción con los demás filtros).
+  Filtros jsonb multiselección (`null` = sin valor). La fila y los filtros, solo en la interna `sortides_files` (columna
+  `falla`); `sortides_base` es su envoltorio. `valor_cost` = kg × `coste_kg` (D2); `valor` sigue siendo el de antes.
 - **Operació realitzada (3.7)**: `registrar_operacio_realitzada(p_productor, p_producto, p_kg, p_data, p_modalitat,
   p_destinataris, p_destins, …)` (`pot_aprovar`, con sesión) registra en un acto: oferta `origen='registre'` → asignación →
   recogida validada con la fecha real → destinos; solo ejercicio en curso y fuera de periodo certificado; sin avisos.
@@ -262,6 +272,9 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
 - **Envases** (`context/04bis`; todas `es_intern`): `registrar_retorn_envasos`, `anular_retorn_envasos`, `envasos_seguiment(p_filtres,
   p_limit, p_offset)`, `fixar_propietari_envasos`, `fixar_envasos_canalitzacio`; las tres puertas de la recogida aceptan
   `p_envasos`, `p_envasos_retorn_previst`, `p_envasos_observacions` (o esas claves por línea).
+- **Espigolades** (`context/04bis`): `desar_projecte_subvencio`, `esborrar_projecte_subvencio` (`pot_aprovar`; en uso → se
+  desactiva); `desar_dades_espigolada` (**estado completo: null vacía**), `fixar_responsable_oferta`, lectura
+  `espigolades_llistat(p_filtres, p_limit, p_offset)` sobre `sortides_base`; interna `es_compte_equip_activa()`.
 - **Edge Functions**: `service_role` ignora RLS, así que `_shared/autorizacion.ts`
   (`contextoUsuario`, `exigirEquipo`: `401`/`403`) se aplica en las que lo necesitan;
   `rolesActivos()` **falla cerrado** ante un error de lectura.
@@ -308,7 +321,7 @@ La oferta del panel se **precarga** de la Operativa (`predeterminats`).
 
 | Panel | Rutas | Qué ve |
 | --- | --- | --- |
-| Equip | `/equip/tauler · canalitzacio[/:id] · ofertes[/:id] · aprovacions · missatgeria · albarans · entrades-sortides · productes · tancament · entitats[/nova · /importa · /:orgId] · interaccions · convenis · documents · diagnostics · plans · configuracio` | Todo; badges de `pendents_equip()` |
+| Equip | `/equip/tauler · canalitzacio[/:id] · ofertes[/:id] · aprovacions · missatgeria · albarans · entrades-sortides · productes · projectes · tancament · entitats[/nova · /importa · /:orgId] · interaccions · convenis · documents · diagnostics · plans · configuracio` | Todo; badges de `pendents_equip()` |
 | Productor | `/productor/inici · ofertes · ofertes/nova · ofertes/:id · documents` | Sus ofertas, embudo, alta (descriptor del intake) |
 | Receptor | `/receptor/mercat · interessos · historic · impacte · documents` | Ofertas compatibles (RLS con `modalitat_receptor_compat`), interés, histórico |
 | Organització | `/organitzacio · perfil-recepcio · diagnostic · pla` | Ficha propia por secciones (el equipo no la ve) |
@@ -346,6 +359,9 @@ Lo que manda hoy, en una línea cada uno:
 - **Envases con retorno** (3.5.A-C; `lib/envasos.ts`, `components/envasos/`): propietario en el alta del equipo y en la
   operació realitzada; «Envasos recollits» al registrar la recogida (obligatorio en la interfaz); pestaña «Envasos pendents
   de retorn» en Entrades i sortides (`?pestanya=envasos`, `?envasos=<id>&accio=retorn|corregir`); `FitxaOperacio` los resume.
+- **Espigolades** (4.1-4.2; `lib/espigolades.ts`, `components/espigolades/`): catálogo `/equip/projectes`; bloque «Dades de
+  l'espigolada» en el alta y la edición del equipo; pestaña `?pestanya=espigolades` (una fila por espigolada con sus
+  salidas) y ficha `?espigolada=<id>` para los participantes; «Responsable» en el detalle de la oferta.
 - **Días de recogida**: con `dies_recollida`, `CampsRecollida` solo ofrece esos días (`lib/diesRecollida.ts`; el equipo,
   `nomesAvisa`). **Selectores predictivos** (`SelectorEntitat`).
 - **Equipo autónomo**: asignación en un acto, Modifica/Anul·la, recogida asistida, convenio **declarado**, **Ciclo guiado**
@@ -391,7 +407,7 @@ un alta manda el acceso por correo (`enviar-acceso`).
   `select`; **la lista de columnas de un `.select()` va en un solo literal**. `.in()` largo: `perLots()`.
 - Migraciones `AAAAMMDDHHMMSS_desc.sql`, nunca editar una aplicada; **su número es el del
   fichero** (`aplicar-migracion.ts` lo registra así; `apply_migration` del MCP no se usa).
-  Compatibles hacia atrás con el frontend publicado. Última: `20270623100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
+  Compatibles hacia atrás con el frontend publicado. Última: `20270625100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
 - **Una sola rama en git (`main`) y en Supabase** (branching desactivado: las Edge Functions
   **no se despliegan con el push**).
 - El CLI dentro del sandbox necesita `HOME` escribible y `api.supabase.com` permitido; `db push`
@@ -514,10 +530,10 @@ git config core.hooksPath .githooks            # una vez por clon
 altas y checklist de ficha; 10 **datos reales de la Fundación** en `parametros_documentales`
 (Configuració › Fundació); 11 textos legales; 12 casar `municipio_ine` de las ubicaciones; 13 a qué causa nueva van FC y GD.
 
-**Deuda abierta (115 vivas; siguiente: 225; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
+**Deuda abierta (121 vivas; siguiente: 231; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
 **138** · **143** · **146** · **149** · **151-156** · **157-164** (flecos de la firma) · **165-167** y **171** (importador) ·
 **169** (cambio de correo) · **170** · **172**/**179** (`drop` pendientes) · **173** · **181-189** · **191** · **192** (modelo
-heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases). Decisión con precio nueva: **221** (enero).
+heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases) · **225-227** (espigolades) · **228-230** (sortides). Decisión con precio nueva: **221** (enero).
 Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 **133·134** (frenos), **137**, **141**, **148**. El resto (entradas 4–116), en §12bis.
 
@@ -526,10 +542,10 @@ Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 ## 13. Al terminar cualquier cambio
 
 1. **`npm run check`** en verde (tipos, `lint`, `vitest run`, `deno check`, `deno test` del PDF).
-   **Referencia: 2.659 de Vitest (121 ficheros, 1 saltada) + 65 de Deno.**
+   **Referencia: 2.677 de Vitest (122 ficheros, 1 saltada) + 65 de Deno.**
 2. `npm run build` si toca `src/`.
 3. `deno run -A scripts/comprobar-rls.ts` si toca datos, políticas o roles.
-   **Referencia: clon 2.771/2.771 y 43 sin datos (30-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
+   **Referencia: clon 2.903/2.903 y 43 sin datos (30-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
 4. E2E de lo tocado contra el clon (`tests/e2e/*.e2e.ts`; el circuito: `circuit-tomaquet`).
 5. Publicar con `/publicar` (base → funciones → frontend).
 6. Estilos solo con tokens; un token nuevo va a `tokens.json`, `index.css` y `preview.html`.

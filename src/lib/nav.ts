@@ -12,7 +12,7 @@
 
 import {
   Apple, ArrowLeftRight, Building2, Calculator, ClipboardCheck, ClipboardList, FileSignature, FileText, FolderOpen, Handshake, History,
-  Home, Inbox, LayoutDashboard, Leaf, NotebookPen, Receipt,
+  FolderKanban, Home, Inbox, LayoutDashboard, Leaf, NotebookPen, Receipt,
   MessageSquare, Package, PlusCircle, Settings2, ShieldCheck, Sprout, Store, Truck, Workflow,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -113,6 +113,10 @@ const EQUIP: NavGrup[] = [
       // ANTES del Tancament: su coste de referencia es un prerrequisito (`cost.blocking_hint`).
       // Se llamó «Costos per quilo» hasta el 27-09-2026; ahora es el catálogo, con foto.
       { to: '/equip/productes', labelKey: 'nav.productes', icon: Apple, comptador: 'costos' },
+      // «Projectes i subvencions» (fase 4 de diciembre, 30-11-2026): el catálogo al que se imputa
+      // cada espigolada (feedback 4.1-4.2). Catálogo como Productes, y junto a él; los dos roles.
+      // `barra: false`: la barra de móvil admite cuatro (§2).
+      { to: '/equip/projectes', labelKey: 'nav.projectes', icon: FolderKanban, barra: false },
       { to: '/equip/tancament', labelKey: 'nav.tancament', icon: Calculator },
     ],
   },

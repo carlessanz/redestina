@@ -46,6 +46,7 @@ import Tancament from '../routes/equip/Tancament'
 import TancamentDetall from '../routes/equip/TancamentDetall'
 import Productes from '../routes/equip/Productes'
 import ProducteDetall from '../routes/equip/ProducteDetall'
+import Projectes from '../routes/equip/Projectes'
 import Convenis from '../routes/equip/Convenis'
 import ConveniDetall from '../routes/equip/ConveniDetall'
 import CampanyaConvenis from '../routes/equip/CampanyaConvenis'
@@ -163,7 +164,8 @@ export const router = createBrowserRouter([
                   { path: 'albarans', element: <Albarans />, handle: { titleKey: 'nav.albarans' } },
                   { path: 'albarans/:id', element: <AlbaraDetall />, handle: { titleKey: 'nav.albarans' } },
                   // «Entrades i sortides» (punto 6.7): una fila por salida, el resumen y el Excel.
-                  // `?pestanya=sortides|resum`, `?per=` y `?canalitzacio=` (la ficha) en la URL.
+                  // `?pestanya=sortides|resum|envasos|espigolades`, `?per=`, `?canalitzacio=` (la ficha
+                  // de una salida) y `?espigolada=` (la de una espigolada) en la URL.
                   { path: 'entrades-sortides', element: <EntradesSortides />, handle: { titleKey: 'nav.entrades_sortides' } },
                   // «Espigolades» se retiró el 25-11-2026 (fase 3): una espigolada es una oferta de
                   // donación más. Los enlaces guardados (la lista, `nova` y `:id`) van a Ofertes.
@@ -172,6 +174,10 @@ export const router = createBrowserRouter([
                   { path: 'tancament/:id', element: <TancamentDetall />, handle: { titleKey: 'nav.tancament' } },
                   { path: 'productes', element: <Productes />, handle: { titleKey: 'nav.productes' } },
                   { path: 'productes/:nom', element: <ProducteDetall />, handle: { titleKey: 'nav.productes' } },
+                  // «Projectes i subvencions» (fase 4 de diciembre, 30-11-2026): el catálogo al que se
+                  // imputa cada espigolada. Las espigolades en sí viven en «Entrades i sortides»
+                  // (`?pestanya=espigolades`), no aquí.
+                  { path: 'projectes', element: <Projectes />, handle: { titleKey: 'nav.projectes' } },
                   // «Costos per quilo» se llamó así hasta el 27-09-2026: hay enlaces guardados.
                   { path: 'costos', element: <Navigate to="/equip/productes" replace /> },
                   { path: 'convenis', element: <Convenis />, handle: { titleKey: 'nav.convenis' } },

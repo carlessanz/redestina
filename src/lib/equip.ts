@@ -127,6 +127,8 @@ export interface AccionsCompte {
  */
 export const GRUP_TAULA: Record<string, string> = {
   albaranes: 'albarans',
+  // Espigolades (fase 4 del feedback Dani & Sebas, 30-11-2026).
+  espigolada_dades: 'espigolades', projectes_subvencions: 'espigolades',
   canalizaciones: 'canalitzacions',
   cierres_donante: 'certificats', cierres_ejercicio: 'certificats', cierres_periodo: 'certificats', cierres_receptor: 'certificats',
   consentiments: 'consentiments',

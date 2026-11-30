@@ -3077,3 +3077,27 @@ Salió de §6ter de `AGENTS.md` (el resto ya estaba aquí):
 - **Textos**: claves `env.*` (99, ca y es).
 - **E2E**: `tests/e2e/envasos.e2e.ts` (asignación con 6 cajas → recogida asistida con 5 → ENT/REC con `num_cajas = 5` →
   retorno parcial → total → anular → `parcial`).
+
+### Feedback Dani & Sebas, fase 4: espigolades (30-11-2026)
+
+- **Código**:
+  - `src/lib/espigolades.ts` (puro, `tests/espigolades.test.ts`): validaciones de proyecto y de participantes, argumentos
+    de las RPC, lectura del listado, opciones de filtro, `clauErrorEspigolades` (va antes que `textError`, porque `cal_nom`
+    y `observacions_llargues` ya tenían textos de otras pantallas) y `textAlbara`.
+  - `src/lib/espigoladesApi.ts`: llamadas que nunca lanzan.
+  - `hooks/useCatalegsEspigolada.ts`: proyectos y entidades sociales.
+- **Catálogo** `/equip/projectes` (`routes/equip/Projectes.tsx`, menú «Tancament anual», los dos roles):
+  - tabla con código, nombre, nº de espigolades y estado; editar, activar o desactivar, y borrar;
+  - si el proyecto está en uso, el botón dice «Desactiva» y la base lo desactiva.
+- **Alta y edición** (`FormulariNovaOferta`, solo el equipo y solo con Espigolada): bloque plegable `BlocDadesEspigolada`.
+  - Se guarda con `desar_dades_espigolada` tras crear, publicar o editar; en un grupo multiproducto, en cada oferta.
+  - Si falla, sale un toast y la oferta queda creada. `OfertaDetall` pasa `esEquip` al publicar un esborrany.
+- **Pestaña** `Entrades i sortides › ?pestanya=espigolades` (`PestanyaEspigolades`, `TaulaEspigolades`, `SortidesEspigolada`):
+  - cifras, filtros (proyecto, responsable, productor, comarca, estado, participantes, fechas y búsqueda) y páginas de 25;
+  - desglose plegable de las salidas, con enlaces a los albaranes;
+  - las jornadas heredadas llevan el badge `esp-jornada-heretada`.
+- **Ficha** `?espigolada=<id>` (`DialegEspigolada`): el formulario completo (estado entero), `CanviResponsable` y «Obre
+  l'oferta».
+- **Detalle de la oferta** (`OfferDetail`): «Responsable: Nom» con «Canvia» y, si es espigolada, «Dades de l'espigolada».
+- **E2E** `tests/e2e/espigolades.e2e.ts`: proyecto → espigolada con dos salidas en una sola fila → participantes
+  incoherentes (error) → bien → responsable → borrar el proyecto en uso (queda desactivado). A 360 px, sin desbordes.

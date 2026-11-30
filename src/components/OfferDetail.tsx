@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Leaf } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase } from '../lib/supabase'
 import { sendWhatsApp } from '../lib/whatsapp'
@@ -33,6 +33,8 @@ import PasosProces from './proces/PasosProces'
 import QueTocaAra from './proces/QueTocaAra'
 import DialegMotiu from './DialegMotiu'
 import BadgeEspigolada from './BadgeEspigolada'
+import CanviResponsable from './espigolades/CanviResponsable'
+import DialegEspigolada from './espigolades/DialegEspigolada'
 import BadgeRegistrePosteriori from './BadgeRegistrePosteriori'
 import BotoAmbMotiu from './proces/BotoAmbMotiu'
 import ValidacioOferta from './equip/ValidacioOferta'
@@ -846,6 +848,8 @@ export default function OfferDetail({ excedente, onBack }: Props) {
   // es una excepción del circuito —se asigna, se comparte y se registra la recogida igual—;
   // solo se marca con su badge.
   const espigolada = esOfertaEspigolada(exc)
+  // La ficha de la espigolada (fase 4 de diciembre, 30-11-2026), en la URL (`?espigolada=<id>`).
+  const dialegEsp = useDialegPerUrl(['espigolada'] as const)
 
   return (
     <div className="space-y-4">
@@ -905,6 +909,20 @@ export default function OfferDetail({ excedente, onBack }: Props) {
           <div className="text-lg font-bold">{kgCa(canalizados)}/{kgCa(total)} kg</div>
           <span className="text-sm text-muted-foreground">{faltan > 0 ? t('off.falten', { n: kgCa(faltan) }) : t('off.complet')}</span>
         </div>
+      </div>
+
+      {/* Quién del equipo la lleva (fase 4 de diciembre, 30-11-2026: lo rellena un trigger y se
+          cambia aquí) y, si es una espigolada, sus datos: proyecto, entidad que acompaña y
+          participantes (`DialegEspigolada`, la misma ficha que en «Entrades i sortides»). */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <CanviResponsable id="od" excedenteId={exc.id} responsableId={exc.responsable_id}
+          onCanviat={() => { void recargar() }} />
+        {espigolada && (
+          <Button variant="outline" size="sm" className="h-11 whitespace-normal md:h-8" data-testid="od-dades-espigolada"
+            onClick={() => dialegEsp.obre({ espigolada: exc.id })}>
+            <Leaf className="size-4" aria-hidden /> {t('esp.dades_titol')}
+          </Button>
+        )}
       </div>
 
       {/* Dónde está y qué toca. Va aquí arriba a propósito: es la pregunta con la que se
@@ -1485,6 +1503,11 @@ export default function OfferDetail({ excedente, onBack }: Props) {
         destructiu
         onConfirma={(m) => void marcarNoColocada(m)}
       />
+
+      {espigolada && (
+        <DialegEspigolada excedenteId={dialegEsp.valors.espigolada} onTanca={dialegEsp.tanca}
+          onCanvi={() => { void recargar() }} ambObreOferta={false} />
+      )}
 
       {dialeg}
     </div>

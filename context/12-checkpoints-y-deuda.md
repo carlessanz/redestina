@@ -157,6 +157,8 @@ apuntarían a la nada. Un número retirado no se reutiliza jamás.
 
 ⚠️ **25-11-2026 (plan DIC 26, fase 5, `20270619100000`…`100300`): se abren de la 207 a la 212** (flecos de la operación registrada a posteriori): **104 vivas** y la siguiente es la 213.
 
+⚠️ **30-11-2026 (feedback Dani & Sebas, fase 5, `20270625100000`): se abren de la 228 a la 230** (sortides): **121 vivas** y la siguiente es la 231.
+⚠️ **30-11-2026 (feedback Dani & Sebas, fase 4, `20270624100000`): se abren de la 225 a la 227** (espigolades): **118 vivas** y la siguiente es la 228.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 3, `20270623100000`): se abren de la 222 a la 224** (envases): **115 vivas** y la siguiente es la 225. Refuerza el `drop` de `retorn_envasos_quantitat` (188).
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 2, `20270622200000`): se abre la 221** (enero y diciembre): **112 vivas** y la siguiente es la 222.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 1, `20270622100000`): se abre la 220**: **111 vivas** y la siguiente es la 221.
@@ -1067,3 +1069,18 @@ Las 131-135 y la 137 son **decisiones de producto o de política**, no defectos 
      corrige al registrar la recogida o con `fixar_envasos_canalitzacio`. Precio: poco.
 224. **Canalizaciones antiguas con retorno** rellenadas al migrar salen como `pendent` aunque quizá los envases ya
      volvieron. En producción solo hay datos de prueba; si se importa histórico, revisar. Precio: un rato.
+225. **`espigolada_dades` se queda si la oferta deja de ser espigolada** (`editar_oferta` con `espigolada_demanada=false`): no
+     se ve (el listado filtra por tipo), pero no se borra. Falta decidir si se borra. Precio: poco.
+226. **Los voluntarios de las jornadas heredadas** (`espigoladas.num_voluntarios`) no pasan a `espigolada_dades` (una jornada
+     puede tener varios registros). El listado los muestra en `jornada_heretada`. Va con la 192.
+227. **El productor puede leer `excedentes.responsable_id`** (solo el uuid; no resuelve el nombre porque `perfiles` no se lo
+     deja leer): el SELECT de `excedentes` es de tabla y pasarlo a columnas rompería `select('*')`. Y la columna de texto
+     heredada `excedentes.responsable` (0 valores) queda pendiente de `drop`. Precio: poco el drop; el resto, con la deuda de
+     columnas de `excedentes`.
+228. **`sortides_files` calcula todas las salidas antes de filtrar** (las facetas lo necesitan): `sortides_base` y
+     `espigolades_llistat` ya no filtran en origen. ~70 ms con 5.600 salidas; con decenas de miles habrá que materializar o
+     limitar por periodo. Precio: medio, cuando haga falta.
+229. **`entrades_sortides` y `entrades_sortides_resum` quedan como API heredada** (con el `modalitat='espigolada'` de
+     compatibilidad): `drop` cuando el frontend publicado use las RPC nuevas. Precio: poco.
+230. **`cerca` de las sortides busca en los campos de siempre** (no en municipio, proyecto ni responsable) y las facetas de
+     ofertant y receptor no limitan el número de opciones (con datos reales serán cientos; el panel lleva buscador).

@@ -21,6 +21,11 @@
 // (`?pestanya=envasos`, `components/envasos/EnvasosPendents`), con sus propios filtros, totales,
 // tabla y detalle; en ella no salen el buscador, la barra ni «Exporta» de las salidas.
 //
+// FASE 4 DE DICIEMBRE (30-11-2026): una cuarta, «Espigolades» (`?pestanya=espigolades`,
+// `components/espigolades/PestanyaEspigolades`): una fila por espigolada con sus salidas, el
+// proyecto o subvención, los participantes y el responsable; su ficha va en `?espigolada=<id>`.
+// Como la de envases, con sus propios filtros, totales, tabla y ficha.
+//
 // Patrones copiados del Històric de `OffersList`: la página va atada a la clave de los filtros
 // (cambiar un filtro vuelve a la 1 sin un efecto que la resetee), el buscador va al servidor con
 // espera y cada petición lleva su número para que una respuesta lenta no pise a una nueva.
@@ -54,6 +59,7 @@ import TaulaSortides from '../../components/sortides/TaulaSortides'
 import TaulaResum from '../../components/sortides/TaulaResum'
 import DialegSortida from '../../components/sortides/DialegSortida'
 import EnvasosPendents from '../../components/envasos/EnvasosPendents'
+import PestanyaEspigolades from '../../components/espigolades/PestanyaEspigolades'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -255,6 +261,8 @@ export default function EntradesSortides() {
   const pag = textPagina(pagina, files.length, total, MIDA_PAGINA_SORTIDES)
   const buitKey = filtrat ? 'sort.no_match' : 'sort.empty'
   const mostrant = pestanya === 'resum' ? (resum?.total.sortides ?? 0) : total
+  // Envases y espigolades llevan sus propios filtros, buscador y tabla (y no se exportan aquí).
+  const pestanyaPropia = pestanya === 'envasos' || pestanya === 'espigolades'
 
   const textOpcio = (d: DimOpcions) => (v: string) => opcions[d].noms[v] ?? v
 
@@ -263,7 +271,7 @@ export default function EntradesSortides() {
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <CardTitle>{t('sort.title')}</CardTitle>
-          {pestanya !== 'envasos' && (
+          {!pestanyaPropia && (
             <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" onClick={() => void exporta()}
               disabled={exportant} data-testid="es-exporta">
               <FileDown className="size-4" aria-hidden /> {t('sort.exporta')}
@@ -273,8 +281,8 @@ export default function EntradesSortides() {
         <p className="mt-1 text-sm text-muted-foreground">{t('sort.subtitle')}</p>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* Los envases tienen sus propios filtros (dentro de su pestaña). */}
-        {pestanya !== 'envasos' && (<>
+        {/* Los envases y las espigolades tienen sus propios filtros (dentro de su pestaña). */}
+        {!pestanyaPropia && (<>
         <Input type="search" placeholder={t('sort.search')} value={cerca} onChange={(e) => setCerca(e.target.value)}
           aria-label={t('sort.search')} data-testid="es-cerca" />
         <BarraFiltres
@@ -297,15 +305,22 @@ export default function EntradesSortides() {
         </>)}
 
         <Tabs value={pestanya} onValueChange={canviaPestanya}>
-          {/* Tres pestañas: en móvil, el nombre corto de los envases para que quepan a 360 px. */}
-          <TabsList className="w-full sm:w-fit">
-            <TabsTrigger value="sortides" className="px-1 sm:px-2" data-testid="es-tab-sortides">{t('sort.tab_sortides')}</TabsTrigger>
-            <TabsTrigger value="resum" className="px-1 sm:px-2" data-testid="es-tab-resum">{t('sort.tab_resum')}</TabsTrigger>
-            <TabsTrigger value="envasos" className="px-1 sm:px-2" data-testid="es-tab-envasos">
-              <span className="hidden sm:inline">{t('env.tab')}</span>
-              <span className="sm:hidden">{t('env.tab_curt')}</span>
-            </TabsTrigger>
-          </TabsList>
+          {/* Cuatro pestañas: en móvil, los nombres cortos de envases y espigolades para que
+              quepan a 360 px; si aun así no cupieran, la barra se desliza sin desbordar la página. */}
+          <div className="min-w-0 overflow-x-auto">
+            <TabsList className="w-full min-w-max sm:w-fit">
+              <TabsTrigger value="sortides" className="px-1 sm:px-2" data-testid="es-tab-sortides">{t('sort.tab_sortides')}</TabsTrigger>
+              <TabsTrigger value="resum" className="px-1 sm:px-2" data-testid="es-tab-resum">{t('sort.tab_resum')}</TabsTrigger>
+              <TabsTrigger value="envasos" className="px-1 sm:px-2" data-testid="es-tab-envasos">
+                <span className="hidden sm:inline">{t('env.tab')}</span>
+                <span className="sm:hidden">{t('env.tab_curt')}</span>
+              </TabsTrigger>
+              <TabsTrigger value="espigolades" className="px-1 sm:px-2" data-testid="es-tab-espigolades">
+                <span className="hidden sm:inline">{t('esp.tab')}</span>
+                <span className="sm:hidden">{t('esp.tab_curt')}</span>
+              </TabsTrigger>
+            </TabsList>
+          </div>
 
           <TabsContent value="sortides" className="space-y-4">
             {errorKey ? (
@@ -345,6 +360,10 @@ export default function EntradesSortides() {
           <TabsContent value="envasos" className="space-y-4">
             {/* Montada solo en su pestaña: sus filtros y su lectura no corren con las otras. */}
             {pestanya === 'envasos' && <EnvasosPendents />}
+          </TabsContent>
+
+          <TabsContent value="espigolades" className="space-y-4">
+            {pestanya === 'espigolades' && <PestanyaEspigolades />}
           </TabsContent>
 
           <TabsContent value="resum" className="space-y-4">

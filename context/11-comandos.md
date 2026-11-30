@@ -319,6 +319,7 @@ deno run -A scripts/crear-usuarios-whatsapp.ts           # crearlas (no toca nin
 # que deja el documental, y los dos necesitan las cuentas de arriba.
 deno run -A scripts/crear-datos-documentales-prueba.ts --dry-run
 deno run -A scripts/crear-datos-documentales-prueba.ts   # espigolada, lotes, albaranes y cierre
+# (desde el 30-11-2026 también `prepararEspigolades()`: proyecto TEST-ESPIGOLADES y datos de una espigolada de TEST-PROD-1)
 deno run -A scripts/crear-respuestas-prueba.ts --dry-run
 deno run -A scripts/crear-respuestas-prueba.ts           # respuestas: aprobada, pendiente y rechazada
 

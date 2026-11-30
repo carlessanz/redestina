@@ -362,7 +362,10 @@ Deno.serve(async (req) => {
   ) => {
     // `panel` cuando la publica el propio productor; `asistido` cuando la introduce el equipo
     // en su nombre (§1bis).
-    const r = await crearExcedente(supabase, d, v.productor, ctx.esIntern ? "asistido" : "panel", { esborranyId });
+    // El responsable (fase 4, 30-11-2026): quien la da de alta si es del equipo.
+    const r = await crearExcedente(supabase, d, v.productor, ctx.esIntern ? "asistido" : "panel", {
+      esborranyId, responsableId: ctx.esIntern ? ctx.userId : null,
+    });
     if (!r.ok) {
       if (r.error === "esborrany_inexistent") {
         return responder({ error: "Aquest esborrany ja no existeix", code: "esborrany_inexistent" }, 409);
@@ -534,7 +537,7 @@ Deno.serve(async (req) => {
       }
       const r = await desarEsborrany(
         supabase, primera, productorId, ctx.esIntern ? "asistido" : "panel", id ?? undefined,
-        primera === d ? undefined : d,
+        primera === d ? undefined : d, ctx.esIntern ? ctx.userId : null,
       );
       if (!r.ok) {
         const status = r.error === "esborrany_inexistent" ? 409 : 500;

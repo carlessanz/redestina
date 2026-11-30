@@ -116,6 +116,7 @@ describe('la URL', () => {
     expect(llegeixPestanyaSortides(null)).toBe('sortides')
     expect(llegeixPestanyaSortides('resum')).toBe('resum')
     expect(llegeixPestanyaSortides('envasos')).toBe('envasos')
+    expect(llegeixPestanyaSortides('espigolades')).toBe('espigolades')
     expect(llegeixPestanyaSortides('altra')).toBe('sortides')
   })
   it('agrupación: modalidad por defecto, y las ocho (con el tipus d\'operació)', () => {

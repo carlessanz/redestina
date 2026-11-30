@@ -280,7 +280,16 @@ export async function crearExcedente(
    * `esborrany`, sin `id_excedente`): se reescribe entera con lo validado y pasa a `publicada`
    * —la base decide si en realidad queda `pendent_validacio`, igual que en el alta directa—.
    */
-  opcions: { esborranyId?: string } = {},
+  opcions: {
+    esborranyId?: string;
+    /**
+     * Fase 4 del feedback Dani & Sebas (30-11-2026, `20270624100000`): el miembro del equipo
+     * responsable de la oferta. Solo se manda cuando la da de alta una cuenta del equipo: la
+     * base exige una cuenta del equipo activa (`22023 responsable_no_equip`) y, si no llega,
+     * el trigger `excedentes_responsable` lo deduce (validación o autor de la disponibilidad).
+     */
+    responsableId?: string | null;
+  } = {},
 ): Promise<ResultadoCreacion> {
   const producto = String(d.producte ?? "");
 
@@ -342,6 +351,7 @@ export async function crearExcedente(
       // (trigger `excedentes_validacio`, 05-10-2026; desde la fase C también al publicar un
       // esborrany): la regla vive en un solo sitio aunque las ofertas entren por varios caminos.
       estado: "publicada",
+      ...(opcions.responsableId ? { responsable_id: opcions.responsableId } : {}),
     };
     const r = opcions.esborranyId
       ? await supabase.from("excedentes").update(valors)
@@ -591,6 +601,8 @@ export async function desarEsborrany(
    * para reabrir el formulario como estaba y publicar el grupo.
    */
   guardades?: Record<string, unknown>,
+  /** El responsable del equipo (fase 4, 30-11-2026; ver `crearExcedente()`), solo al crearlo. */
+  responsableId?: string | null,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const producto = String(d.producte ?? "").trim();
   const [{ data: prod }, causa] = await Promise.all([
@@ -613,7 +625,10 @@ export async function desarEsborrany(
     return { ok: true, id: data.id };
   }
   const { data, error } = await supabase.from("excedentes")
-    .insert({ ...valors, productor_id: productorId, origen, estado: "esborrany" })
+    .insert({
+      ...valors, productor_id: productorId, origen, estado: "esborrany",
+      ...(responsableId ? { responsable_id: responsableId } : {}),
+    })
     .select("id").single();
   if (error) return { ok: false, error: error.message };
   return { ok: true, id: data.id };

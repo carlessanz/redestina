@@ -329,6 +329,221 @@ export interface EnvasosSeguimentFila {
   retorns: EnvasosRetorn[]
 }
 
+/**
+ * Entrades i sortides analizable (fase 5 del feedback Dani & Sebas, 30-11-2026, `20270625100000`):
+ * `sortides_llistat`, `sortides_resum` y `sortides_facetes` sobre la interna `sortides_files`.
+ * Un `null` dentro de una lista de filtro selecciona las filas sin valor.
+ */
+export type SortidesDimensio = 'ofertant' | 'receptor' | 'producte' | 'familia' | 'zona' | 'modalitat'
+  | 'tipus_operacio' | 'estat' | 'causa' | 'responsable' | 'projecte'
+export type SortidesFalla = SortidesDimensio | 'periode' | 'cerca'
+export type SortidesModalitat = ModalitatSortida
+export type SortidesTipusOperacio = TipusOperacio
+export type SortidesEstat = EstatSortida
+
+export interface SortidesFiltres {
+  desde?: string | null
+  hasta?: string | null
+  cerca?: string | null
+  ofertant?: (string | null)[]
+  receptor?: (string | null)[]
+  responsable?: (string | null)[]
+  projecte?: (string | null)[]
+  producte?: (string | null)[]
+  familia?: (string | null)[]
+  zona?: (string | null)[]
+  causa?: (string | null)[]
+  modalitat?: SortidesModalitat[]
+  tipus_operacio?: SortidesTipusOperacio[]
+  estat?: SortidesEstat[]
+}
+
+export type SortidesOrdre = 'data_desc' | 'data_asc' | 'kg_desc' | 'ofertant' | 'receptor' | 'producte'
+export type SortidesPer = 'mes' | 'trimestre' | 'any' | 'modalitat' | 'tipus_operacio' | 'producte' | 'familia'
+  | 'causa' | 'comarca' | 'entitat' | 'ofertant' | 'responsable' | 'projecte' | 'estat'
+
+/** Una fila de `sortides_llistat` (todas las columnas de `sortides_files` salvo `falla`). */
+export interface SortidaFila {
+  canalizacion_id: string
+  excedente_id: string | null
+  id_excedente: string | null
+  espigolada_id: string | null
+  created_at: string
+  data_sortida: string
+  productor_id: string | null
+  productor_nom: string | null
+  productor_org: string | null
+  entidad_id: string | null
+  entidad_nom: string | null
+  entidad_org: string | null
+  producto: string | null
+  variedad: string | null
+  kg_sortida: number | null
+  kg_recollits: number | null
+  modalitat: SortidesModalitat
+  estat: SortidesEstat
+  causa_codigo: string | null
+  causa_nom: string | null
+  subcausa_codigo: string | null
+  subcausa_nom: string | null
+  municipi: string | null
+  municipi_ine: string | null
+  zona: string | null
+  familia: string | null
+  caixes_entregades: number | null
+  caixes_retornades: number | null
+  envasos_propietari: EnvasosPropietari | null
+  retorn_envasos: string | null
+  /** Precio por kg de siempre (en venta, el acordado). */
+  preu_kg: number | null
+  valor: number | null
+  /** €/kg de la canalización (precio del mes del albarán, D2) y kg recogidos × ese precio. */
+  coste_kg: number | null
+  valor_cost: number | null
+  albara_ent: AlbaraSortida | null
+  albara_rec: AlbaraSortida | null
+  tipus_operacio: SortidesTipusOperacio
+  registre_posteriori: boolean
+  responsable_id: string | null
+  responsable_nom: string | null
+  projecte_id: string | null
+  projecte_codi: string | null
+  projecte_nom: string | null
+}
+
+export interface SortidesXifresBase { sortides: number; kg_sortida: number; kg_recollits: number }
+
+export interface SortidesTotals extends SortidesXifresBase {
+  kg: number
+  valor: number
+  valor_cost: number
+  ofertants: number
+  receptors: number
+  ofertes: number
+  espigolades: number
+  caixes_entregades: number
+  caixes_retornades: number
+}
+
+export interface SortidesLlistat { total: number; totals: SortidesTotals; files: SortidaFila[] }
+
+export interface SortidesXifres extends SortidesTotals {
+  per_modalitat: Record<SortidesModalitat, SortidesXifresBase>
+  per_tipus_operacio: Record<SortidesTipusOperacio, SortidesXifresBase>
+}
+
+export interface SortidesResum {
+  per: SortidesPer
+  total: SortidesXifres
+  grups: (SortidesXifres & { clau: string | null; etiqueta: string | null })[]
+}
+
+export interface SortidesFacetaOpcio { valor: string | null; etiqueta: string | null; n: number; kg: number; seleccionat: boolean }
+export type SortidesFacetes = Record<SortidesDimensio, SortidesFacetaOpcio[]>
+
+/** Espigolades (fase 4 del feedback Dani & Sebas, 30-11-2026, `20270624100000`). */
+export interface ProjecteSubvencio {
+  id: string
+  codi: string
+  nom: string
+  actiu: boolean
+  created_at: string
+  creat_per: string | null
+  actualitzat_at: string | null
+  actualitzat_per: string | null
+}
+
+/** Los datos de una espigolada (`espigolada_dades`, 1:1 con la oferta). */
+export interface EspigoladaDades {
+  excedente_id: string
+  projecte_id: string | null
+  entitat_social_id: string | null
+  participants_totals: number | null
+  participants_nous: number | null
+  participants_homes: number | null
+  participants_dones: number | null
+  observacions: string | null
+  actualitzat_at: string
+}
+
+export type EstatSortidaEspigolada = 'pendent' | 'programada' | 'registrada' | 'entregada' | 'confirmada' | 'conciliada' | 'anulada'
+
+export interface AlbaraRef { id: string; tipo: string; numero: string | null; estado: string }
+
+/** Una salida (canalización) de una espigolada, en `espigolades_llistat`. */
+export interface EspigoladaSortida {
+  canalizacion_id: string
+  entitat_id: string | null
+  entitat_nom: string | null
+  data: string
+  kg: number | null
+  kg_recollits: number | null
+  modalitat: Modalitat
+  estat: EstatSortidaEspigolada
+  albara_ent: AlbaraRef | null
+  albara_rec: AlbaraRef | null
+}
+
+/** Una fila de `espigolades_llistat(p_filtres, p_limit, p_offset)`. */
+export interface EspigoladaFila {
+  excedente_id: string
+  id_excedente: string | null
+  estado: EstadoExcedente
+  origen: string
+  data: string
+  productor_id: string
+  productor_nom: string | null
+  producto: string
+  variedad: string | null
+  municipi_ine: string | null
+  municipi: string | null
+  comarca: string | null
+  kg_total: number | null
+  kg_canalitzats: number
+  kg_conciliats: number
+  projecte_id: string | null
+  projecte_codi: string | null
+  projecte_nom: string | null
+  projecte_actiu: boolean | null
+  entitat_social_id: string | null
+  entitat_social_nom: string | null
+  participants_totals: number | null
+  participants_nous: number | null
+  participants_homes: number | null
+  participants_dones: number | null
+  observacions: string | null
+  dades_actualitzades_at: string | null
+  responsable_id: string | null
+  responsable_nom: string | null
+  /** Registro de una jornada del modelo heredado (deuda 192). */
+  jornada_heretada: { id: string; fecha: string; estado: 'oberta' | 'tancada'; num_voluntarios: number | null } | null
+  sortides: EspigoladaSortida[]
+}
+
+export interface EspigoladesTotals {
+  espigolades: number
+  kg_total: number
+  kg_canalitzats: number
+  kg_conciliats: number
+  participants_totals: number
+  participants_nous: number
+  participants_homes: number
+  participants_dones: number
+  sense_participants: number
+}
+
+export interface EspigoladesFiltres {
+  desde?: string
+  hasta?: string
+  projecte?: string[]
+  responsable?: string[]
+  productor?: string[]
+  comarca?: string[]
+  estat?: EstadoExcedente[]
+  cerca?: string
+  sense_participants?: boolean
+}
+
 export interface Excedente {
   id: string
   /** Formato E-AAMMDD-XXX-YYY-N */
@@ -411,6 +626,8 @@ export interface Excedente {
   retorn_envasos_quantitat?: number | null
   /** De quién son los envases con retorno (30-11-2026, `20270623100000`; lo sugiere un trigger). */
   envasos_propietari?: EnvasosPropietari | null
+  /** Miembro del equipo responsable (30-11-2026, `20270624100000`; lo rellena un trigger). */
+  responsable_id?: string | null
   /** Hectáreas aproximadas, con el producto en el campo (19-11-2026, opcional). */
   hectarees?: number | string | null
   /** 17-11-2026: los días de recogida (1 = dilluns … 7 = diumenge). */

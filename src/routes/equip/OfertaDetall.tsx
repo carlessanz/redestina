@@ -51,6 +51,8 @@ export default function OfertaDetall() {
           mode="esborrany"
           oferta={excedente}
           productorId={excedente.productor_id}
+          // El equipo: puede dar fechas pasadas y, si es una espigolada, sus datos (fase 4 de diciembre).
+          esEquip
           onCreada={() => { setExcedente(null); void carrega() }}
           onEsborranyDesat={aEsborranys}
           onEsborrat={aEsborranys}

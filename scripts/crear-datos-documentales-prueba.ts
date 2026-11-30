@@ -775,6 +775,46 @@ async function prepararCobertura() {
   await prepararRecollidaProd2();
   await prepararMissatgeria();
   await prepararRegeneracio();
+  await prepararEspigolades();
+}
+
+/**
+ * Espigolades (20270624100000, fase 4 de diciembre): un proyecto `TEST-ESPIGOLADES` y los datos de
+ * UNA espigolada de TEST-PROD-1 (la primera viva: el registro de la jornada del fixture o una del
+ * modelo actual), con la entidad TEST-ENT-SOCIAL como acompañante. Devuelve al arnés las lecturas
+ * de `projectes_subvencions` y `espigolada_dades` del equipo. Idempotente: el proyecto se busca por
+ * su código y `desar_dades_espigolada` deja la fila en el mismo estado cada vez.
+ */
+async function prepararEspigolades() {
+  paso("Espigolades: projecte TEST-ESPIGOLADES i dades d'una espigolada de TEST-PROD-1");
+  const { data: esp, error: errE } = await db.from("excedentes")
+    .select("id, id_excedente")
+    .eq("productor_id", productor).eq("tipus_operacio", "espigolada")
+    .not("estado", "in", "(esborrany,cancelada)")
+    .order("created_at").limit(1).maybeSingle();
+  if (errE) throw new Error(`excedentes (espigolada): ${errE.message}`);
+  if (!esp) {
+    console.log("  cap espigolada viva de TEST-PROD-1: no es desa res");
+    return;
+  }
+  const { data: ja } = await db.from("projectes_subvencions").select("id").eq("codi", "TEST-ESPIGOLADES").maybeSingle();
+  const projecte = await rpc<{ id: string }>("desar_projecte_subvencio", {
+    p_id: ja?.id ?? null,
+    p_codi: "TEST-ESPIGOLADES",
+    p_nom: "Projecte de prova (fixture) — no es una subvencio real",
+    p_actiu: true,
+  });
+  await rpc("desar_dades_espigolada", {
+    p_excedente: esp.id,
+    p_projecte: projecte.id,
+    p_entitat_social: await idOrg("entidades", "TEST-ENT-SOCIAL"),
+    p_totals: 12,
+    p_nous: 3,
+    p_homes: 5,
+    p_dones: 6,
+    p_observacions: "Dades de prova (fixture)",
+  });
+  console.log(`  ${esp.id_excedente}: projecte TEST-ESPIGOLADES, 12 participants`);
 }
 
 /** Número inventado (34, diez cifras de ceros y un 1): no es de nadie y no está en `meta_test_recipients`. */

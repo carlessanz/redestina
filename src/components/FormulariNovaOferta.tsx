@@ -65,6 +65,12 @@ import { useConfirma } from './DialegConfirma'
 import type { EnvasosPropietari, Excedente } from '../types'
 import { propietariSuggerit, teRetorn } from '../lib/envasos'
 import { fixaPropietariEnvasos } from '../lib/envasosApi'
+import {
+  ENTRADA_ESPIGOLADA_BUIDA, entradaBuida, entradaEspigolada, entradesIguals, validaEspigolada,
+  type EntradaEspigolada,
+} from '../lib/espigolades'
+import { carregaDadesEspigolada, desaDadesEspigolada, textErrorEspigolades } from '../lib/espigoladesApi'
+import BlocDadesEspigolada from './espigolades/BlocDadesEspigolada'
 import { modalitatsDe } from '../lib/modalitats'
 import {
   ambReglaEspigolada, espigoladaMarcada, ofereixEspigolada, triaEspigolada, triaModalitat,
@@ -337,6 +343,28 @@ export default function FormulariNovaOferta({
    * trigger (`calFixarPropietari`).
    */
   const [propietari, setPropietari] = useState<EnvasosPropietari | null>(null)
+  /**
+   * Los datos de la espigolada (fase 4 de diciembre, 30-11-2026, `20270624100000`): solo el EQUIPO
+   * y con la oferta marcada «Espigolada». Se guardan DESPUÉS de crear, publicar o editar
+   * (`desar_dades_espigolada`, que guarda el estado COMPLETO). Editando se parte de lo guardado y
+   * solo se escribe si se ha tocado; si no se ha podido leer, el bloque no sale (guardar lo vaciaría).
+   */
+  const [dadesEsp, setDadesEsp] = useState<EntradaEspigolada>(ENTRADA_ESPIGOLADA_BUIDA)
+  const [inicialEsp, setInicialEsp] = useState<{ entrada: EntradaEspigolada; projecte: string | null } | null>(
+    () => (editar ? null : { entrada: ENTRADA_ESPIGOLADA_BUIDA, projecte: null }),
+  )
+  const [intentatEsp, setIntentatEsp] = useState(false)
+  useEffect(() => {
+    if (!editar || !esEquip || !oferta) return
+    let viu = true
+    void carregaDadesEspigolada(oferta.id).then((r) => {
+      if (!viu || !r.ok) return
+      const entrada = entradaEspigolada(r.data)
+      setInicialEsp({ entrada, projecte: r.data?.projecte_id ?? null })
+      setDadesEsp(entrada)
+    })
+    return () => { viu = false }
+  }, [editar, esEquip, oferta])
   /**
    * MULTIPRODUCTO (fase 6a): los productos que se añaden al primero, uno por fila. El primero
    * sigue en los campos de siempre; sin filas, el alta es exactamente la de un producto.
@@ -657,6 +685,23 @@ export default function FormulariNovaOferta({
     if (ko && !ko.ok) toast.warning(`${t('env.err_desa_propietari')} ${textError(t, ko)}`)
   }
 
+  const mostraDadesEsp = esEquip && espigoladaMarcada(datos) && inicialEsp !== null
+  const problemaEsp = mostraDadesEsp ? validaEspigolada(dadesEsp) : null
+  /** ¿Hay que guardar los datos de la espigolada? En el alta, si hay algo; editando, si ha cambiado. */
+  const calDesarEsp = mostraDadesEsp && inicialEsp !== null
+    && (editar ? !entradesIguals(dadesEsp, inicialEsp.entrada) : !entradaBuida(dadesEsp))
+
+  /**
+   * Guarda los datos de la espigolada en las ofertas creadas o en la editada. Un fallo avisa, no
+   * deshace la oferta. En un grupo multiproducto, una oferta que no es espigolada no los lleva: su
+   * `no_es_espigolada` no es un fallo.
+   */
+  async function desaDadesEsp(ids: readonly string[]) {
+    const rs = await Promise.all(ids.map((id) => desaDadesEspigolada(id, dadesEsp)))
+    const ko = rs.find((r) => !r.ok && !r.missatge.includes('no_es_espigolada'))
+    if (ko && !ko.ok) toast.warning(`${t('esp.err_desa_oferta')} ${textErrorEspigolades(t, ko)}`)
+  }
+
   async function enviar() {
     if (!productorId) return
     // Antes de llamar al servidor: decir QUÉ falta, no esperar a que conteste con un
@@ -691,6 +736,12 @@ export default function FormulariNovaOferta({
     setCampsFaltants(new Set())
     // Los otros productos (fase 6a): cada fila con producto y kilos, sin repetir ninguno.
     if (!editar && !validaExtres(true)) return
+    // Los datos de la espigolada (equipo): si no cuadran, se dice antes de crear nada.
+    if (problemaEsp) {
+      setIntentatEsp(true)
+      setError(t(problemaEsp))
+      return
+    }
     setEnviant(true)
     setError(null)
     // Lo propuesto desde la ficha que no se ha tocado y ya no aplica no se manda: no lo ha
@@ -726,6 +777,8 @@ export default function FormulariNovaOferta({
     }
     // El propietario de los envases, si el equipo cambió la sugerencia (en todas las del grupo).
     if (calFixarPropietari()) await desaPropietari(r.data.ofertes?.map((o) => o.id) ?? [r.data.id])
+    // Los datos de la espigolada, en cada oferta espigolada creada (fase 4 de diciembre).
+    if (calDesarEsp) await desaDadesEsp(r.data.ofertes?.map((o) => o.id) ?? [r.data.id])
     marcaProcesVist()
     if (mode === 'crear') esborraEsborrany(productorId)
     // Las fotos que se quitaron de un esborrany ya guardado: ahora que nada las cita, fuera.
@@ -829,9 +882,10 @@ export default function FormulariNovaOferta({
     })
     const fixaProp = calFixarPropietari()
     if (Object.keys(canvis).length === 0) {
-      // Solo ha cambiado de quién son los envases: eso, y nada más.
-      if (fixaProp) {
-        await desaPropietari([oferta.id])
+      // Solo ha cambiado de quién son los envases o los datos de la espigolada: eso, y nada más.
+      if (fixaProp || calDesarEsp) {
+        if (fixaProp) await desaPropietari([oferta.id])
+        if (calDesarEsp) await desaDadesEsp([oferta.id])
         setEnviant(false)
         toast.success(t('edit.ok'))
         await onEditada?.(oferta.estado)
@@ -850,6 +904,8 @@ export default function FormulariNovaOferta({
       return
     }
     if (fixaProp) await desaPropietari([oferta.id])
+    // Después de editar: si la espigolada se acaba de marcar, la oferta ya lo es en la base.
+    if (calDesarEsp) await desaDadesEsp([oferta.id])
     await esborraFotesTretes(aEnviar)
     toast.success(r.data?.estado === 'pendent_validacio' && oferta.estado !== 'pendent_validacio'
       ? t('edit.ok_revalidar') : t('edit.ok'))
@@ -1470,6 +1526,13 @@ export default function FormulariNovaOferta({
           </Card>
         )
       })}
+
+      {/* Los datos de la espigolada (fase 4 de diciembre): solo el equipo y con «Espigolada». */}
+      {mostraDadesEsp && inicialEsp && (
+        <BlocDadesEspigolada valor={dadesEsp} projecteActual={inicialEsp.projecte}
+          onChange={(e) => { setDadesEsp(e); if (intentatEsp) setError(null) }}
+          problema={intentatEsp ? problemaEsp : null} obertInicial={editar && !entradaBuida(inicialEsp.entrada)} />
+      )}
 
       {/* --- El pie se queda a la vista: en un móvil el botón caería bajo el pliegue.
               `env(safe-area-inset-bottom)` porque el viewport va a `viewport-fit=cover` (§2).

@@ -1011,6 +1011,11 @@ const operacioRealitzadaArgs = (data: string) => ({
 const OPERACIO_REALITZADA_AVUI = new Date().toISOString().slice(0, 10);
 const OPERACIO_REALITZADA_INTERNES: Check[] = [
   { tabla: "siglas_oferta", op: "rpc", esperado: "denegar", args: { p_texto: "arnes" }, descripcion: "NO crida les sigles internes de l'identificador d'oferta (fase 5, 3.7)" },
+  // Fase 2 de diciembre (20270622200000): las dos internas del registro a posteriori del equipo
+  // (la regla del ejercicio y del periodo certificado, y la revaloración con el mes real), sin
+  // EXECUTE para ninguna sesión. Lo funcional, en `scripts/sql/prova-dates-passades.sql`.
+  { tabla: "comprova_data_operativa", op: "rpc", esperado: "denegar", args: { p_data: "2020-06-15", p_productor: null, p_entitats: [] }, descripcion: "NO crida la comprovacio interna de la data d'una operacio (dates passades)" },
+  { tabla: "repreu_canalitzacio_mes", op: "rpc", esperado: "denegar", args: { p_canalizacion: OPERACIO_REALITZADA_UUID0, p_mes: "2026-01-01" }, descripcion: "NO revalora cap canalitzacio a ma (intern, dates passades)" },
 ];
 const OPERACIO_REALITZADA_EXTERN: Check[] = [
   ...OPERACIO_REALITZADA_INTERNES,
@@ -1120,6 +1125,127 @@ const MULTIPRODUCTE_EQUIP: Check[] = [
   { tabla: "resoldre_sollicitud", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_sollicitud: MULTI_UUID0, p_linies: [] }, descripcion: "pot resoldre una sol.licitud (autoritza; 22023 sollicitud_inexistent) (fase 6b)" },
   { tabla: "registrar_recollida_multiple", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_sollicitud: MULTI_UUID0, p_linies: [] }, descripcion: "pot registrar la recollida d'una sol.licitud (autoritza; 22023 sollicitud_inexistent) (fase 6c)" },
   { tabla: "validar_recollides_sollicitud", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_sollicitud: MULTI_UUID0 }, descripcion: "pot validar totes les recollides d'una sol.licitud (autoritza; 22023 sollicitud_inexistent) (fase 6c)" },
+];
+
+// Envases retornables (20270623100000, fase 3 del plan de diciembre de 2026). Lo que el arnés afirma
+// (el circuito —propietario sugerido, cajas de la asignación al albarán, envases al registrar la
+// recogida, retornos parciales y totales, anulación, seguimiento, vaciado y borrado— no es de
+// permisos y lo prueba `scripts/sql/prova-envasos.sql` con ROLLBACK):
+//   · `envasos_retorns`: solo SELECT para `authenticated` y solo para el equipo (externo: 0 filas);
+//     nadie inserta a mano (se escribe por RPC);
+//   · las internas (`desar_envasos_recollida`, `recalcula_envasos_retornats`,
+//     `envasos_resum_canalitzacio`), 42501 a toda sesión;
+//   · las RPC del equipo (`registrar_retorn_envasos`, `anular_retorn_envasos`, `envasos_seguiment`,
+//     `fixar_propietari_envasos`, `fixar_envasos_canalitzacio`) ponen la guarda ANTES que la
+//     existencia: un externo, 42501 con uuid inventado; el equipo, 22023 (`canalitzacio_inexistent`,
+//     `retorn_inexistent`, `oferta_inexistent`, `filtre_desconegut`);
+//   · `registrar_recollida` y `registrar_recollida_assistida` con los tres parámetros nuevos de
+//     envases: la firma nueva resuelve (una sola versión) y la guarda sigue igual.
+const ENVASOS_UUID0 = "00000000-0000-0000-0000-000000000000";
+const ENVASOS_AVUI = new Date().toISOString().slice(0, 10);
+const ENVASOS_RECOLLIDA_ARGS = { p_canalizacion: ENVASOS_UUID0, p_resultat: "coincideix", p_envasos: 3, p_envasos_retorn_previst: "2099-01-01", p_envasos_observacions: "arnes" };
+const ENVASOS_INTERNES: Check[] = [
+  { tabla: "desar_envasos_recollida", op: "rpc", esperado: "denegar", args: { p_canalizacion: ENVASOS_UUID0, p_envasos: 1, p_previst: null, p_obs: null }, descripcion: "NO desa els envasos d'una entrega a ma (intern, envasos)" },
+  { tabla: "recalcula_envasos_retornats", op: "rpc", esperado: "denegar", args: { p_canalizacion: ENVASOS_UUID0 }, descripcion: "NO recalcula els envasos retornats (intern, envasos)" },
+  { tabla: "envasos_resum_canalitzacio", op: "rpc", esperado: "denegar", args: { p_canalizacion: ENVASOS_UUID0 }, descripcion: "NO crida el resum intern d'envasos (envasos)" },
+  { tabla: "envasos_retorns", op: "insertar", esperado: "denegar", descripcion: "NO escriu cap retorn d'envasos a ma (nomes per RPC) (envasos)" },
+];
+const ENVASOS_EXTERN: Check[] = [
+  ...ENVASOS_INTERNES,
+  { tabla: "envasos_retorns", op: "leer", esperado: "denegar", descripcion: "no veu cap retorn d'envasos (son de l'equip) (envasos)" },
+  { tabla: "registrar_retorn_envasos", op: "rpc", esperado: "denegar", args: { p_canalizacion: ENVASOS_UUID0, p_quantitat: 1, p_data: ENVASOS_AVUI }, descripcion: "NO registra cap retorn d'envasos (es_intern; permis abans que existencia) (envasos)" },
+  { tabla: "anular_retorn_envasos", op: "rpc", esperado: "denegar", args: { p_retorn: ENVASOS_UUID0, p_motiu: "arnes" }, descripcion: "NO anul.la cap retorn d'envasos (es_intern) (envasos)" },
+  { tabla: "envasos_seguiment", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu el seguiment d'envasos (es de l'equip) (envasos)" },
+  { tabla: "envasos_seguiment", op: "rpc", esperado: "denegar", args: { p_filtres: { color: "verd" } }, descripcion: "NO veu el seguiment d'envasos: 42501 abans de validar els filtres (envasos)" },
+  { tabla: "fixar_propietari_envasos", op: "rpc", esperado: "denegar", args: { p_excedente: ENVASOS_UUID0, p_propietari: "ofertant" }, descripcion: "NO fixa el propietari dels envasos (es_intern) (envasos)" },
+  { tabla: "fixar_envasos_canalitzacio", op: "rpc", esperado: "denegar", args: { p_canalizacion: ENVASOS_UUID0, p_envasos: 1 }, descripcion: "NO corregeix els envasos d'una entrega (es_intern) (envasos)" },
+  { tabla: "registrar_recollida", op: "rpc", esperado: "denegar", args: ENVASOS_RECOLLIDA_ARGS, descripcion: "NO registra amb envasos la recollida d'una operacio que no es seva (firma nova) (envasos)" },
+  { tabla: "registrar_recollida_assistida", op: "rpc", esperado: "denegar", args: ENVASOS_RECOLLIDA_ARGS, descripcion: "NO registra amb envasos cap recollida en nom del receptor (pot_aprovar) (envasos)" },
+];
+const ENVASOS_EQUIP: Check[] = [
+  ...ENVASOS_INTERNES,
+  { tabla: "envasos_retorns", op: "leer", esperado: "permitir", descripcion: "veu els retorns d'envasos (envasos)", requiereFixture: "algun retorn d'envasos (registrar_retorn_envasos)" },
+  { tabla: "registrar_retorn_envasos", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_canalizacion: ENVASOS_UUID0, p_quantitat: 1, p_data: ENVASOS_AVUI }, descripcion: "pot registrar un retorn d'envasos (autoritza; 22023 canalitzacio_inexistent) (envasos)" },
+  { tabla: "anular_retorn_envasos", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_retorn: ENVASOS_UUID0, p_motiu: "arnes" }, descripcion: "pot anul.lar un retorn d'envasos (autoritza; 22023 retorn_inexistent) (envasos)" },
+  { tabla: "envasos_seguiment", op: "rpc", esperado: "permitir", args: { p_filtres: {}, p_limit: 25, p_offset: 0 }, descripcion: "veu el seguiment d'envasos (envasos)", requiereFixture: "alguna entrega d'una oferta amb retorn d'envasos" },
+  { tabla: "envasos_seguiment", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { color: "verd" } }, descripcion: "un filtre desconegut es 22023 (autoritza; filtre_desconegut) (envasos)" },
+  { tabla: "fixar_propietari_envasos", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_excedente: ENVASOS_UUID0, p_propietari: "ofertant" }, descripcion: "pot fixar el propietari dels envasos (autoritza; 22023 oferta_inexistent) (envasos)" },
+  { tabla: "fixar_envasos_canalitzacio", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_canalizacion: ENVASOS_UUID0, p_envasos: 1 }, descripcion: "pot corregir els envasos d'una entrega (autoritza; 22023 canalitzacio_inexistent) (envasos)" },
+  { tabla: "registrar_recollida_assistida", op: "rpc", esperado: "permitir", errorExigit: "22023", args: ENVASOS_RECOLLIDA_ARGS, descripcion: "pot registrar amb envasos una recollida assistida (firma nova; 22023 canalitzacio_inexistent) (envasos)" },
+];
+
+// Espigolades (20270624100000, fase 4 del plan de diciembre de 2026, feedback 4.1-4.2). Lo que el
+// arnés afirma (el circuito —catálogo, datos con su coherencia, responsable rellenado por trigger y
+// traspasado al desactivar o borrar una cuenta, listado con sus salidas, vaciado y borrado— no es de
+// permisos y lo prueba `scripts/sql/prova-espigolades.sql` con ROLLBACK):
+//   · `projectes_subvencions` y `espigolada_dades`: solo SELECT para `authenticated` y solo para el
+//     equipo (externo: 0 filas); nadie inserta a mano (se escribe por RPC);
+//   · la interna `es_compte_equip_activa`, 42501 a toda sesión;
+//   · las RPC del equipo (`desar_projecte_subvencio`, `esborrar_projecte_subvencio`,
+//     `desar_dades_espigolada`, `fixar_responsable_oferta`, `espigolades_llistat`) ponen la guarda
+//     ANTES que la existencia: un externo, 42501 con uuid inventado; el equipo, 22023
+//     (`projecte_inexistent`, `oferta_inexistent`, `filtre_desconegut`), sin escribir nada.
+const ESPIGOLADES_UUID0 = "00000000-0000-0000-0000-000000000000";
+const ESPIGOLADES_INTERNES: Check[] = [
+  { tabla: "es_compte_equip_activa", op: "rpc", esperado: "denegar", args: { p_user: ESPIGOLADES_UUID0 }, descripcion: "NO crida la comprovacio interna de compte de l'equip (espigolades)" },
+  { tabla: "projectes_subvencions", op: "insertar", esperado: "denegar", descripcion: "NO escriu cap projecte o subvencio a ma (nomes per RPC) (espigolades)" },
+  { tabla: "espigolada_dades", op: "insertar", esperado: "denegar", descripcion: "NO escriu cap dada d'espigolada a ma (nomes per RPC) (espigolades)" },
+];
+const ESPIGOLADES_EXTERN: Check[] = [
+  ...ESPIGOLADES_INTERNES,
+  { tabla: "projectes_subvencions", op: "leer", esperado: "denegar", descripcion: "no veu els projectes i subvencions (son de l'equip) (espigolades)" },
+  { tabla: "espigolada_dades", op: "leer", esperado: "denegar", descripcion: "no veu les dades de les espigolades (son de l'equip) (espigolades)" },
+  { tabla: "desar_projecte_subvencio", op: "rpc", esperado: "denegar", args: { p_codi: "TEST-RLS", p_nom: "arnes" }, descripcion: "NO dona d'alta cap projecte o subvencio (pot_aprovar) (espigolades)" },
+  { tabla: "desar_projecte_subvencio", op: "rpc", esperado: "denegar", args: { p_id: ESPIGOLADES_UUID0, p_codi: "TEST-RLS", p_nom: "arnes" }, descripcion: "NO edita cap projecte o subvencio (permis abans que existencia) (espigolades)" },
+  { tabla: "esborrar_projecte_subvencio", op: "rpc", esperado: "denegar", args: { p_id: ESPIGOLADES_UUID0 }, descripcion: "NO esborra cap projecte o subvencio (pot_aprovar) (espigolades)" },
+  { tabla: "desar_dades_espigolada", op: "rpc", esperado: "denegar", args: { p_excedente: ESPIGOLADES_UUID0, p_totals: 1 }, descripcion: "NO desa les dades d'una espigolada (es_intern; permis abans que existencia) (espigolades)" },
+  { tabla: "fixar_responsable_oferta", op: "rpc", esperado: "denegar", args: { p_excedente: ESPIGOLADES_UUID0, p_responsable: ESPIGOLADES_UUID0 }, descripcion: "NO fixa el responsable d'una oferta (es_intern) (espigolades)" },
+  { tabla: "espigolades_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu el llistat d'espigolades (es de l'equip) (espigolades)" },
+  { tabla: "espigolades_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: { color: "verd" } }, descripcion: "NO veu el llistat d'espigolades: 42501 abans de validar els filtres (espigolades)" },
+];
+const ESPIGOLADES_EQUIP: Check[] = [
+  ...ESPIGOLADES_INTERNES,
+  { tabla: "projectes_subvencions", op: "leer", esperado: "permitir", descripcion: "veu els projectes i subvencions (espigolades)", requiereFixture: "algun projecte o subvencio (desar_projecte_subvencio)" },
+  { tabla: "espigolada_dades", op: "leer", esperado: "permitir", descripcion: "veu les dades de les espigolades (espigolades)", requiereFixture: "alguna espigolada amb dades (desar_dades_espigolada)" },
+  { tabla: "desar_projecte_subvencio", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_id: ESPIGOLADES_UUID0, p_codi: "TEST-RLS", p_nom: "arnes" }, descripcion: "pot editar un projecte o subvencio (autoritza; 22023 projecte_inexistent) (espigolades)" },
+  { tabla: "esborrar_projecte_subvencio", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_id: ESPIGOLADES_UUID0 }, descripcion: "pot esborrar un projecte o subvencio (autoritza; 22023 projecte_inexistent) (espigolades)" },
+  { tabla: "desar_dades_espigolada", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_excedente: ESPIGOLADES_UUID0, p_totals: 1 }, descripcion: "pot desar les dades d'una espigolada (autoritza; 22023 oferta_inexistent) (espigolades)" },
+  { tabla: "fixar_responsable_oferta", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_excedente: ESPIGOLADES_UUID0, p_responsable: ESPIGOLADES_UUID0 }, descripcion: "pot fixar el responsable d'una oferta (autoritza; 22023 oferta_inexistent) (espigolades)" },
+  { tabla: "espigolades_llistat", op: "rpc", esperado: "permitir", args: { p_filtres: {}, p_limit: 25, p_offset: 0 }, descripcion: "veu el llistat d'espigolades (espigolades)", requiereFixture: "alguna oferta espigolada" },
+  { tabla: "espigolades_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { color: "verd" } }, descripcion: "un filtre desconegut es 22023 (autoritza; filtre_desconegut) (espigolades)" },
+];
+
+// «Entrades i sortides» analizable (20270625100000, fase 5 del plan DIC 26, feedback 4.3-4.4): solo
+// lectura y solo del equipo (`es_intern()`). La prueba de negocio (facetas, `falla`, equivalencia
+// con `entrades_sortides`) es `scripts/sql/prova-sortides-analisi.sql` con ROLLBACK.
+//   · `sortides_filtres_norm` (valida los filtros) y `sortides_files` (la fila con `falla`) son
+//     internas: 42501 a toda sesión, también al equipo;
+//   · las tres RPC (`sortides_llistat`, `sortides_resum`, `sortides_facetes`) ponen la guarda ANTES
+//     que la validación: un externo, 42501 también con un filtro desconocido; el equipo, 22023
+//     (`filtre_desconegut`, `ordre_invalid`, `per_invalid`).
+//   · Devuelven `jsonb`: el «permitir» sale «ejecutada» con o sin salidas; el `requiereFixture`
+//     documenta que el contenido solo se ve con alguna canalización.
+const SORTIDES_ANALISI_INTERNES: Check[] = [
+  { tabla: "sortides_filtres_norm", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la validacio interna dels filtres de sortides (fase 5)" },
+  { tabla: "sortides_files", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la consulta interna de sortides amb falla (fase 5)" },
+];
+const SORTIDES_ANALISI_EXTERN: Check[] = [
+  ...SORTIDES_ANALISI_INTERNES,
+  { tabla: "sortides_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu el llistat analitzable de sortides (es de l'equip) (fase 5)" },
+  { tabla: "sortides_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: { color: ["verd"] } }, descripcion: "NO veu el llistat de sortides: 42501 abans de validar els filtres (fase 5)" },
+  { tabla: "sortides_resum", op: "rpc", esperado: "denegar", args: { p_filtres: {}, p_per: "familia" }, descripcion: "NO veu el resum analitzable de sortides (es de l'equip) (fase 5)" },
+  { tabla: "sortides_facetes", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu les facetes de sortides (es de l'equip) (fase 5)" },
+];
+const SORTIDES_ANALISI_EQUIP: Check[] = [
+  ...SORTIDES_ANALISI_INTERNES,
+  { tabla: "sortides_llistat", op: "rpc", esperado: "permitir", args: { p_filtres: {}, p_ordre: "data_desc", p_limit: 50, p_offset: 0 }, descripcion: "veu el llistat analitzable de sortides (fase 5)", requiereFixture: "alguna canalització" },
+  { tabla: "sortides_llistat", op: "rpc", esperado: "permitir", args: { p_filtres: { modalitat: ["donacio", "venda"], estat: ["conciliada"] }, p_ordre: "kg_desc" }, descripcion: "filtra el llistat de sortides per diverses opcions combinades (fase 5)", requiereFixture: "alguna canalització" },
+  { tabla: "sortides_resum", op: "rpc", esperado: "permitir", args: { p_filtres: {}, p_per: "familia" }, descripcion: "veu el resum de sortides per familia (fase 5)", requiereFixture: "alguna canalització" },
+  { tabla: "sortides_facetes", op: "rpc", esperado: "permitir", args: { p_filtres: { modalitat: ["donacio"] } }, descripcion: "veu les facetes amb comptadors de sortides (fase 5)", requiereFixture: "alguna canalització" },
+  { tabla: "sortides_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { color: ["verd"] } }, descripcion: "un filtre desconegut es 22023 (autoritza; filtre_desconegut) (fase 5)" },
+  { tabla: "sortides_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: {}, p_ordre: "pes" }, descripcion: "un ordre desconegut es 22023 (autoritza; ordre_invalid) (fase 5)" },
+  { tabla: "sortides_resum", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: {}, p_per: "setmana" }, descripcion: "una agrupacio desconeguda es 22023 (autoritza; per_invalid) (fase 5)" },
+  { tabla: "sortides_facetes", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { desde: "2026-12-31", hasta: "2026-01-01" } }, descripcion: "un periode al reves es 22023 (autoritza; rang_invertit) (fase 5)" },
 ];
 
 // La espigolada es una oferta de DONACIÓN (20270617100000–100300, procesos 3.6, 3.5 C y 3.4): el
@@ -1801,6 +1927,12 @@ const DOCUMENTAL_EXTERN: Check[] = [
   // «Interaccions i seguiment» (20270616100000/100100, 1.2): ver `INTERACCIONS_EXTERN`.
   ...INTERACCIONS_EXTERN,  // Ofertas multiproducto (20270620100000–100600, 3.3): ver `MULTIPRODUCTE_EXTERN`.
   ...MULTIPRODUCTE_EXTERN,
+  // Envases retornables (20270623100000): ver `ENVASOS_EXTERN`.
+  ...ENVASOS_EXTERN,
+  // Espigolades (20270624100000): ver `ESPIGOLADES_EXTERN`.
+  ...ESPIGOLADES_EXTERN,
+  // «Entrades i sortides» analizable (20270625100000, fase 5): ver `SORTIDES_ANALISI_EXTERN`.
+  ...SORTIDES_ANALISI_EXTERN,
 ];
 
 // Lo que CADA rol debe poder hacer. Es la especificación ejecutable de AGENTS.md §4:
@@ -2086,6 +2218,12 @@ const MATRIZ: Record<Cuenta["rol"], Check[]> = {
     ...INTERACCIONS_EQUIP,
     // Ofertas multiproducto (20270620100000–100600, 3.3): el Dinamitzador tiene `pot_aprovar()`.
     ...MULTIPRODUCTE_EQUIP,
+    // Envases retornables (20270623100000): de todo el equipo (`es_intern`).
+    ...ENVASOS_EQUIP,
+    // Espigolades (20270624100000): de todo el equipo (`es_intern`; el catálogo, `pot_aprovar`).
+    ...ESPIGOLADES_EQUIP,
+    // «Entrades i sortides» analizable (20270625100000, fase 5): de todo el equipo (`es_intern`).
+    ...SORTIDES_ANALISI_EQUIP,
     {
       tabla: "costes_producto",
       op: "leer",
@@ -2776,6 +2914,12 @@ const MATRIZ: Record<Cuenta["rol"], Check[]> = {
     ...INTERACCIONS_EQUIP,
     // Ofertas multiproducto (20270620100000–100600, 3.3).
     ...MULTIPRODUCTE_EQUIP,
+    // Envases retornables (20270623100000): de todo el equipo (`es_intern`).
+    ...ENVASOS_EQUIP,
+    // Espigolades (20270624100000): de todo el equipo (`es_intern`; el catálogo, `pot_aprovar`).
+    ...ESPIGOLADES_EQUIP,
+    // «Entrades i sortides» analizable (20270625100000, fase 5): de todo el equipo (`es_intern`).
+    ...SORTIDES_ANALISI_EQUIP,
     // --- La via assistida (20270328100200 / 20270328100300 / 20270328100400) ---
     // ⚠️ Los tres «permitir» se llaman con un uuid INEXISTENTE a propósito, igual que los
     //    del ciclo de cierre: lo que se afirma es que la guarda de ROL deja pasar, no que
@@ -3783,6 +3927,11 @@ const FILA_PRUEBA: Record<string, Record<string, unknown>> = {
   modalitat_naturalesa_compat: { modalitat: "donacio", naturalesa: "empresa" },
   // D2: una fila con las columnas reales, para que el rechazo sea el GRANT (sin INSERT).
   canalizaciones_preu_hist: { canalizacion_id: "00000000-0000-0000-0000-000000000000", motiu: "canvi_directe" },
+  // Envases (20270623100000): una fila con las columnas reales, para que el rechazo sea el GRANT.
+  envasos_retorns: { canalizacion_id: "00000000-0000-0000-0000-000000000000", quantitat: 1, data: "2026-01-01" },
+  // Espigolades (20270624100000): filas con las columnas reales, para que el rechazo sea el GRANT.
+  projectes_subvencions: { codi: "TEST-RLS", nom: "TEST-RLS" },
+  espigolada_dades: { excedente_id: "00000000-0000-0000-0000-000000000000", participants_totals: 1 },
   excedentes: { producto: "TEST-RLS", estado: "borrador" },
   excedente_destins: { excedente_id: "00000000-0000-0000-0000-000000000000", desti_codi: "venda", kg: 1, origen: "productor" },
   canalizaciones: { kg_confirmados: 1 },

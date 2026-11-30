@@ -187,6 +187,22 @@ const CODIS: Record<string, string> = {
   envasos_invalids: 'env.err_envasos',
   observacions_envasos_llargues: 'env.err_obs_llargues',
   retorn_previst_anterior: 'env.err_previst_anterior',
+  // Espigolades (fase 4 de diciembre, 20270624100000): el catálogo de proyectos, los datos de una
+  // espigolada y el responsable de la oferta. Ninguno contiene a otro de la lista ni lo contienen.
+  // `cal_nom`, `observacions_llargues`, `entitat_inexistent` y `responsable_no_equip` ya estaban
+  // (con el texto de otra pantalla): las pantallas de espigolades los traducen antes con
+  // `clauErrorEspigolades` (`lib/espigolades.ts`).
+  projecte_inexistent: 'esp.err_projecte_inexistent',
+  projecte_inactiu: 'esp.err_projecte_inactiu',
+  codi_duplicat: 'esp.err_codi_duplicat',
+  codi_llarg: 'esp.err_codi_llarg',
+  nom_llarg: 'esp.err_nom_llarg',
+  cal_codi: 'esp.err_cal_codi',
+  no_es_espigolada: 'esp.err_no_es_espigolada',
+  entitat_no_social: 'esp.err_entitat_no_social',
+  participants_incoherents: 'esp.err_incoherents',
+  cal_responsable: 'esp.err_cal_responsable',
+  oferta_inexistent: 'esp.err_oferta_inexistent',
 }
 
 /** Códigos que algunas Edge Functions y envoltorios devuelven COMO mensaje. */

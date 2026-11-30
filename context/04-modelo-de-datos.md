@@ -2207,3 +2207,44 @@ aplica a ofertas con `retorn_envasos='Sí'` (en la práctica, donación o espigo
   - Las existentes toman `caixes_entregades` de su respuesta; los ENT y REC en borrador, su `num_cajas`.
 - `registrar_confirmacion` (el enlace antiguo) inserta un movimiento con la diferencia en vez de sobrescribir.
 - Prueba: `scripts/sql/prova-envasos.sql` (96 ok).
+
+## Espigolades: proyectos, datos y responsable (feedback Dani & Sebas 4.1-4.2, 30-11-2026, `20270624100000`)
+
+Por qué: la Fundació llevaba en el ARA las espigolades (jornadas con voluntarios), el proyecto o subvención al que se
+imputan, la entidad social que acompaña y los participantes. Lo nuevo **cuelga de la oferta** con
+`tipus_operacio='espigolada'` (`espigolada_demanada`) y vale para los dos modelos:
+- el **actual** es una donación con el producto en el campo y canalizaciones normales;
+- el **heredado** (`espigoladas` + registros `origen='espigolament'`, deuda 192) no se toca. En el listado, sus registros
+  salen con `jornada_heretada {id, fecha, estado, num_voluntarios}`.
+- No se copió `num_voluntarios` a los participantes: una jornada puede tener varios registros y se duplicarían (deuda 226).
+
+**`projectes_subvencions`**
+- Columnas: `codi` (≤40, único sin distinguir mayúsculas, índice `lower(codi)`), `nom` (≤200), `actiu`, `creat_per` y
+  `actualitzat_*` (FK a `perfiles`, set null).
+- Lectura `es_intern()`; escritura solo por RPC (`pot_aprovar`).
+- Es catálogo: el vaciado lo **conserva**. Borrar uno en uso lo desactiva.
+
+**`espigolada_dades`** (1:1, `excedente_id` PK y FK cascade)
+- `projecte_id`, `entitat_social_id` (FK a `entidades`, set null; tiene que ser `tipo_receptor='social'`) y
+  `participants_totals/nous/homes/dones`.
+- Coherencia por check: todos ≥0 y ≤100.000; un desglose exige el total; nous ≤ total; homes + dones ≤ total.
+- `observacions` ≤400 y `actualitzat_*`.
+- Lectura `es_intern()`; está en `v_ordre`. Un proyecto inactivo se conserva en la espigolada que ya lo tenía.
+
+**`excedentes.responsable_id`** (FK `perfiles`, set null, índice parcial)
+- Trigger `excedentes_responsable` (BEFORE INSERT y UPDATE OF responsable_id, validada_per, disponibilitat_id):
+  - un valor explícito tiene que ser una cuenta del equipo activa (`es_compte_equip_activa()`, interna; no usa `es_intern()`
+    porque con `roles_activos` apagado es cierta para todos); si no, `22023 responsable_no_equip`;
+  - vacío se rellena con `validada_per`, la sesión del equipo que escribe o el autor de la disponibilidad;
+  - vaciarlo a propósito se respeta; la marca `redestina.traspas_autoria` deja pasar.
+- Backfill: `validada_per` › autor de la disponibilidad › `creada_por` de la jornada › `aprovat_per` de la primera
+  asignación. En el clon rellenó 159 de 257.
+- `crear-oferta` lo envía (`_shared/oferta.ts`, `responsableId`) en el alta, el esborrany y la publicación cuando quien
+  da de alta es del equipo (`ctx.esIntern` = rol real). El multiproducto lo deduce del `created_by` de la disponibilidad.
+- `equip_columnes_autoria()` recoge sola `responsable_id`, `espigolada_dades.actualitzat_per` y las dos de
+  `projectes_subvencions`: desactivar o borrar una cuenta del equipo las traspasa.
+- `editar_oferta` no la admite: se cambia con `fixar_responsable_oferta`.
+
+**Prueba**: `scripts/sql/prova-espigolades.sql` (96 ok). Fixture `prepararEspigolades()` en
+`scripts/crear-datos-documentales-prueba.ts`: proyecto `TEST-ESPIGOLADES` sobre la primera espigolada viva de TEST-PROD-1,
+acompañada por TEST-ENT-SOCIAL.
