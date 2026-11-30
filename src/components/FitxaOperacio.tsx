@@ -20,6 +20,9 @@ import ValorCanalitzacio from './ValorCanalitzacio'
 import DocumentsCanalitzacio from './DocumentsCanalitzacio'
 import { esVendaOMaquila } from '../lib/albaransRecollida'
 import { useMissatgesOferta } from '../hooks/useMissatgesOferta'
+import { carregaEnvasosCanalitzacio } from '../lib/envasosApi'
+import type { EnvasosCanalitzacio } from '../lib/envasosApi'
+import { textDia } from '../lib/sortides'
 
 /** Las clases del estado de la recogida, sin colores fuera de los tokens (§2bis). */
 const CLASSE: Record<string, string> = {
@@ -57,6 +60,15 @@ export default function FitxaOperacio(
     void carregaOperacio(canalizacionId).then((o) => { if (viu) setOp(o) })
     return () => { viu = false }
   }, [canalizacionId])
+
+  // Envases con retorno (fase 3 de diciembre, 20270623100000): cuántos se llevó la entidad y
+  // cuántos ha devuelto, en solo lectura. Se relee cuando cambia la recogida (registrarla los fija).
+  const [envasos, setEnvasos] = useState<EnvasosCanalitzacio | null>(null)
+  useEffect(() => {
+    let viu = true
+    void carregaEnvasosCanalitzacio(canalizacionId).then((e) => { if (viu) setEnvasos(e) })
+    return () => { viu = false }
+  }, [canalizacionId, op?.estat_recollida, op?.recollida_registrada_at])
 
   // Tras registrar la recogida: la ficha se relee (estado, kilos, albaranes) y quien la
   // contiene refresca su lista.
@@ -240,6 +252,16 @@ export default function FitxaOperacio(
         {fila(t('op.albara'), op.albara_numero)}
         {/* El de recepción (ofertant → Espigoladors) es del ofertante y del equipo. */}
         {op.rol !== 'entidad' && fila(t('op.albara_rec'), op.rec_numero)}
+        {envasos?.retorn && fila(t('env.op_envasos'), (
+          <span data-testid="op-envasos">
+            {envasos.lliurats == null
+              ? t('env.op_sense_recompte')
+              : t('env.op_resum', { l: envasos.lliurats, r: envasos.retornats, p: envasos.pendents ?? 0 })}
+            {envasos.previst && envasos.pendents !== 0 && (
+              <span className="block text-xs text-muted-foreground">{t('env.op_previst', { data: textDia(envasos.previst) })}</span>
+            )}
+          </span>
+        ))}
       </dl>
 
       {docsPropis && (

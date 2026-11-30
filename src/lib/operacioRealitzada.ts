@@ -15,8 +15,9 @@
 // 🔴 El texto de la oferta («Comparteix», deuda 208) sale de `textoOfertaDeDades()`, el módulo
 //    hoja `_shared/textOferta.ts` que usa el servidor en el alta: importado, no copiado (§7).
 
-import type { DestiOperacio, DestinatariOperacio, Modalitat } from '../types'
+import type { DestiOperacio, DestinatariOperacio, EnvasosPropietari, Modalitat } from '../types'
 import { kgDeText } from './destiFinal'
+import { propietariSuggerit } from './envasos'
 import { modalitatsDelTipus } from './modalitats'
 import { modalitatsDeLaNaturalesa } from './naturalesa'
 import { textoOfertaDeDades } from '../../supabase/functions/_shared/textOferta.ts'
@@ -61,6 +62,13 @@ export interface FormOperacio {
   destinataris: FilaDestinatari[]
   destins: FilaDestiOperacio[]
   observacions: string
+  /**
+   * Retorno de envases (fase 3 de diciembre, 20270623100000): `''` = no se ha dicho (la oferta
+   * nace sin la respuesta, como antes). Con `si`, de quién son: `''` = la sugerencia
+   * (espigolada → Fundació; si no, el ofertante).
+   */
+  retornEnvasos: '' | 'si' | 'no'
+  propietariEnvasos: EnvasosPropietari | ''
 }
 
 /** Tope de las observaciones (el mismo que la RPC: `observacions_llargues`). */
@@ -75,6 +83,7 @@ export function formInicial(avui: string): FormOperacio {
     productor: '', producte: '', varietat: '', ubicacio: '', subcausa: '',
     kg: '', data: avui, hora: '', tipus: 'excedent', modalitat: 'donacio',
     destinataris: [{ ...FILA_DESTINATARI_BUIDA }], destins: [], observacions: '',
+    retornEnvasos: '', propietariEnvasos: '',
   }
 }
 
@@ -191,6 +200,15 @@ export interface ArgsOperacio {
   p_hora: string | null
   p_observacions: string | null
   p_texto_oferta: string | null
+  /** Solo si se ha contestado el retorno de envases (20270623100000). */
+  p_retorn_envasos?: boolean
+  /** Solo con retorno: el elegido o la sugerencia. */
+  p_envasos_propietari?: EnvasosPropietari
+}
+
+/** De quién son los envases que se mostrarán: el elegido o, si no, la sugerencia del tipo de operación. */
+export function propietariOperacio(form: Pick<FormOperacio, 'propietariEnvasos' | 'tipus'>): EnvasosPropietari {
+  return form.propietariEnvasos || propietariSuggerit(form.tipus === 'espigolada')
 }
 
 /**
@@ -223,6 +241,10 @@ export function argumentsOperacio(form: FormOperacio, textoOferta: string | null
     p_hora: form.hora || null,
     p_observacions: form.observacions.trim() || null,
     p_texto_oferta: textoOferta,
+    // Sin respuesta, ni se mandan: la llamada es la de antes.
+    ...(form.retornEnvasos === 'si'
+      ? { p_retorn_envasos: true, p_envasos_propietari: propietariOperacio(form) }
+      : form.retornEnvasos === 'no' ? { p_retorn_envasos: false } : {}),
   }
 }
 
@@ -293,4 +315,6 @@ export const CODIS_OPERACIO = [
   'entitat_repetida', 'entitat_inexistent', 'cal_preu_acordat', 'destins_invalids',
   'desti_desconegut', 'kg_no_quadren', 'periode_certificat', 'id_excedent_invalid',
   'id_excedent_ocupat', 'sense_conveni', 'entitat_inactiva',
+  // 20270623100000: el retorno y el propietario de los envases.
+  'propietari_invalid', 'sense_retorn',
 ] as const

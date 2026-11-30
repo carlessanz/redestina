@@ -168,6 +168,10 @@ borrador→emitido→entregado→confirmado→conciliado, anulado, `R-`). 🔴 *
 la donación nace con ENT y **su REC** (`canalizacion_id`) y `validar_recollida` los emite y concilia en un acto; el REC
 heredado (uno por oferta) sigue su modelo sin mezclar. **Venta y maquila sin albarán**: validar las deja `conciliada`.
 🔴 **Validar fija la fecha REAL** en `data_hora_recollida` (trigger, `20270613100000`): albarán, cierre y certificado, el mismo día.
+**Envases con retorno** (30-11, `20270623100000`; `context/04`): `excedentes.envasos_propietari` (ofertant·fundacio; trigger:
+espigolada → fundacio); `canalizaciones.caixes_entregades` (nace de las «Caixes» de la asignación) + `envasos_retorn_previst`/
+`envasos_observacions`, protegidas por `canalizaciones_protegeix_envasos`; `envasos_retorns` (movimientos, lectura del
+equipo, en `v_ordre`) mantiene `caixes_retornades`.
 PDF `albara1p`. `documentos_externos` (también de una canalización). **Convenios** (`convenios`: tipos `col_productor`/
 `col_receptor` (los antiguos valen por equivalencia); `origen` plataforma · paper · **declarat**; uno vigente por tipo; número al
 firmar; `convenio_vigente()`/`exigir_convenio()`; **fecha de corte encendida** desde el
@@ -253,7 +257,11 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
   mientras no lo esté (`42501 naturalesa_confirmada`). Nadie escribe `organizaciones` directo.
 - Triggers de respaldo: `respuestas_control_aprovacio`, `membresias_control_aprovacio`,
   `canalizaciones_protegeix_recollida`, `documentos_inmutable`, `convenios_control`,
-  `documentos_firma_substituida` (rechaza sola la firma que esperaba sobre una versión sustituida).
+  `documentos_firma_substituida` (rechaza sola la firma que esperaba sobre una versión sustituida),
+  `canalizaciones_protegeix_envasos` (`42501 envasos_protegits`).
+- **Envases** (`context/04bis`; todas `es_intern`): `registrar_retorn_envasos`, `anular_retorn_envasos`, `envasos_seguiment(p_filtres,
+  p_limit, p_offset)`, `fixar_propietari_envasos`, `fixar_envasos_canalitzacio`; las tres puertas de la recogida aceptan
+  `p_envasos`, `p_envasos_retorn_previst`, `p_envasos_observacions` (o esas claves por línea).
 - **Edge Functions**: `service_role` ignora RLS, así que `_shared/autorizacion.ts`
   (`contextoUsuario`, `exigirEquipo`: `401`/`403`) se aplica en las que lo necesitan;
   `rolesActivos()` **falla cerrado** ante un error de lectura.
@@ -310,9 +318,8 @@ Lo que manda hoy, en una línea cada uno:
   etapas publicada → assignada → recollida → confirmada → tancada; «lo que te toca» en `aviso`,
   lo demás neutro; **estados simples** para los paneles externos (`BadgeEstat`).
 - **Validación**: la oferta de productor nace `pendent_validacio` (`validacio_ofertes`); el equipo valida o rechaza.
-- **Avisos** (`avisos` + `enviar-avis`, campana y badges); D1 tras aprobar (las partes se ven);
-  editar oferta = formulario del alta (`DialegEdicioOferta`: todo salvo producto y entidad) → `crear-oferta/editar`,
-  D4; esborranys `crear-oferta/esborrany`·`/publicar`; `FitxaOferta` (ficha, texto, «Comparteix»).
+- **Avisos** (`avisos` + `enviar-avis`); editar oferta = formulario del alta (`DialegEdicioOferta`) → `crear-oferta/editar`;
+  esborranys `crear-oferta/esborrany`·`/publicar`; `FitxaOferta`.
 - **Recogida** (fase 3, `context/06ter`): el receptor declara o el equipo registra; validar emite y concilia el ENT y
   el REC de esa recogida (venta/maquila: sin albarán); el job solo avisa.
 - **Destino final** (`DestiFinal`): `cerrada` = todo con destino (sola); `no_colocada` = falta (solo avanza);
@@ -322,11 +329,9 @@ Lo que manda hoy, en una línea cada uno:
 - **Detalle de oferta** (30-11): «Seguiment de canalitzacions» tras «Assigna l'oferta»; albaranes solo por «Albarans»
   (`AlbaransRecollida` con «Edita», también en sortides); «Tancada» solo si `cerrada`.
 - **Firma**: `DialegSignaDocument` (**`accionsSignatura()` decide el botón**); `DialegCertificatDonacio`; `SeccioEquip`.
-- **Importa des d'Excel** (`ImportaEntitats`, §6). **Convenio único de col·laboració** por papel. Filtros comunes
-  (`lib/filtres.ts`, `lib/territori.ts`). **Diagnòstic**: lo contesta el equipo; la ficha y «El meu diagnòstic» lo leen (PDF);
-  Pla = **expediente**.
-- **Alta de oferta por bloques** (`FormulariNovaOferta`): **Espigolada** solo con el producto en el campo = donación sin jornada, también al editar (`lib/modalitatsOferta.ts`, `BadgeEspigolada`); el lugar trae municipio, Maps, días y franja;
-  disponible = hoy + 2; **causa por su subcausa** (`lib/causes.ts`).
+- Filtros comunes (`lib/filtres.ts`, `lib/territori.ts`). **Diagnòstic**: lo contesta el equipo; Pla = **expediente**.
+- **Alta de oferta por bloques** (`FormulariNovaOferta`): **Espigolada** solo con el producto en el campo
+  (`lib/modalitatsOferta.ts`); disponible = hoy + 2; **causa por su subcausa** (`lib/causes.ts`).
 - **Productes** (D1-D2, `context/06ter`): Catàleg (precio: último mes validado o el manual) · Preus · Càrregues.
 - **Entrades i sortides** (6.7, `context/06ter`): una fila por salida; modalidad REAL y **tipus d'operació** aparte
   (filtro, `?per=`, Excel; `lib/sortides.ts`); la fila abre `FitxaOperacio` (`?canalitzacio=`).
@@ -338,19 +343,17 @@ Lo que manda hoy, en una línea cada uno:
 - **Registrar operació realitzada** (3.7): `DialegOperacioRealitzada` → la RPC con la sesión; `BadgeRegistrePosteriori`.
   **Registro a posteriori** (3.5.D): para el equipo, los selectores de fecha empiezan el 1 de enero (`lib/datesPassades.ts`)
   y `AvisPosteriori` lo dice; fuera de la disponibilidad, solo avisa.
-- **Días de recogida** (fase 4): con `dies_recollida`, `CampsRecollida` solo ofrece esos días (`lib/diesRecollida.ts`;
-  el equipo, `nomesAvisa`); `EditorDiesFranges` en la ficha y en el lugar nuevo del alta; la oferta solo marca los días del lugar.
-  **Selectores predictivos** (`SelectorEntitat`) y buscador en Aprovacions, Tancament y Plans; «Transformació en obrador» = `maquila`.
-- **Equipo autónomo**: **asignación en un acto**, Modifica/Anul·la, recogida asistida, `MissatgesDelPunt`; convenio
-  **declarado** (Superadmin); **Ciclo guiado** `/equip/canalitzacio/:id`. **Roles (0.1)**: aviso `AvisSignaturaInstitucional`
-  donde el Dinamitzador no firma; «La meva signatura» en el menú de la cuenta (`DialegMevaSignatura`, `lib/firmaEquip.ts`).
+- **Envases con retorno** (3.5.A-C; `lib/envasos.ts`, `components/envasos/`): propietario en el alta del equipo y en la
+  operació realitzada; «Envasos recollits» al registrar la recogida (obligatorio en la interfaz); pestaña «Envasos pendents
+  de retorn» en Entrades i sortides (`?pestanya=envasos`, `?envasos=<id>&accio=retorn|corregir`); `FitxaOperacio` los resume.
+- **Días de recogida**: con `dies_recollida`, `CampsRecollida` solo ofrece esos días (`lib/diesRecollida.ts`; el equipo,
+  `nomesAvisa`). **Selectores predictivos** (`SelectorEntitat`).
+- **Equipo autónomo**: asignación en un acto, Modifica/Anul·la, recogida asistida, convenio **declarado**, **Ciclo guiado**
+  `/equip/canalitzacio/:id`; `AvisSignaturaInstitucional` donde el Dinamitzador no firma; «La meva signatura».
 - Doble rol: el panel activo, por la URL (`useOrganitzacio`); el ofertante no ve el `E-…`.
-- **Ficha «Entitat» (1C)**: `lib/campsFitxa.ts` define los campos (paridad SQL); `EntitatDetall`, seis pestañas (`?pestanya=`), bloques
-  `fitxa/Seccio`, aviso de cambios sin guardar (`useCanvisPendents`; también «La meva organització»).
-- **Interaccions i seguiment** (1.2): `/equip/interaccions` lee las MISMAS filas de `notes_internes`
-  (`?vista=pendents|historial|previsions`); `FormulariInteraccio` único (ficha y sección); «Fet» pide el resultado; la previsión **no crea oferta**.
-- **Estado CRM (B1)**: «Estat i papers» (`BlocRols`, `lib/estatCrm.ts`); «Entitats» filtra (`?rol=`).
-- **Naturalesa (A5)**: `SelectorNaturalesa` (equipo; el titular, una vez); P8 en el interés asistido.
+- **Ficha «Entitat» (1C)**: `lib/campsFitxa.ts` (paridad SQL); `EntitatDetall`, pestañas `?pestanya=`; `useCanvisPendents`.
+  **Interaccions** (1.2): `/equip/interaccions` (`?vista=`), las mismas filas de `notes_internes`; la previsión no crea oferta.
+  Estado CRM (`BlocRols`, `lib/estatCrm.ts`); `SelectorNaturalesa`.
 
 ## 6quater. Parte pública y accesos (detalle en `context/06quater-…md`)
 
@@ -388,7 +391,7 @@ un alta manda el acceso por correo (`enviar-acceso`).
   `select`; **la lista de columnas de un `.select()` va en un solo literal**. `.in()` largo: `perLots()`.
 - Migraciones `AAAAMMDDHHMMSS_desc.sql`, nunca editar una aplicada; **su número es el del
   fichero** (`aplicar-migracion.ts` lo registra así; `apply_migration` del MCP no se usa).
-  Compatibles hacia atrás con el frontend publicado. Última: `20270622200000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
+  Compatibles hacia atrás con el frontend publicado. Última: `20270623100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
 - **Una sola rama en git (`main`) y en Supabase** (branching desactivado: las Edge Functions
   **no se despliegan con el push**).
 - El CLI dentro del sandbox necesita `HOME` escribible y `api.supabase.com` permitido; `db push`
@@ -511,10 +514,10 @@ git config core.hooksPath .githooks            # una vez por clon
 altas y checklist de ficha; 10 **datos reales de la Fundación** en `parametros_documentales`
 (Configuració › Fundació); 11 textos legales; 12 casar `municipio_ine` de las ubicaciones; 13 a qué causa nueva van FC y GD.
 
-**Deuda abierta (112 vivas; siguiente: 222; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
+**Deuda abierta (115 vivas; siguiente: 225; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
 **138** · **143** · **146** · **149** · **151-156** · **157-164** (flecos de la firma) · **165-167** y **171** (importador) ·
 **169** (cambio de correo) · **170** · **172**/**179** (`drop` pendientes) · **173** · **181-189** · **191** · **192** (modelo
-heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220**. Decisión con precio nueva: **221** (enero).
+heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases). Decisión con precio nueva: **221** (enero).
 Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 **133·134** (frenos), **137**, **141**, **148**. El resto (entradas 4–116), en §12bis.
 
@@ -523,10 +526,10 @@ Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 ## 13. Al terminar cualquier cambio
 
 1. **`npm run check`** en verde (tipos, `lint`, `vitest run`, `deno check`, `deno test` del PDF).
-   **Referencia: 2.634 de Vitest (120 ficheros, 1 saltada) + 65 de Deno.**
+   **Referencia: 2.659 de Vitest (121 ficheros, 1 saltada) + 65 de Deno.**
 2. `npm run build` si toca `src/`.
 3. `deno run -A scripts/comprobar-rls.ts` si toca datos, políticas o roles.
-   **Referencia: clon 2.682/2.682 y 43 sin datos (30-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
+   **Referencia: clon 2.771/2.771 y 43 sin datos (30-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
 4. E2E de lo tocado contra el clon (`tests/e2e/*.e2e.ts`; el circuito: `circuit-tomaquet`).
 5. Publicar con `/publicar` (base → funciones → frontend).
 6. Estilos solo con tokens; un token nuevo va a `tokens.json`, `index.css` y `preview.html`.

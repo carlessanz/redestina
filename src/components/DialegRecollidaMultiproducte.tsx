@@ -16,6 +16,10 @@
 // 🔴 Todo o nada y la regla en la base: cada línea pasa por `registrar_recollida()` (o la
 //    asistida). Si una falla no queda nada y se marca esa línea (`error.details`).
 //
+// 🔁 Envases con retorno (fase 3 de diciembre, `20270623100000`): en la línea de un producto cuya
+//    oferta los lleva de vuelta, «Envasos recollits» (obligatorio, con las cajas de la asignación),
+//    la fecha prevista de retorno y una nota (`CampsEnvasosLinia`). Sin retorno, la línea de siempre.
+//
 // `DialegValidaTotes` (abajo, componente aparte) es «Valida totes» del equipo en la cola
 // «Recollides per validar»: `validar_recollides_sollicitud()` con un motivo común, obligatorio si
 // alguna recogida declarada difiere de lo asignado.
@@ -34,6 +38,7 @@ import {
   type LiniaRecollida, type ResultatLinia,
 } from '../lib/sollicitudMultiproducte'
 import { registraRecollidaMultiple, textErrorMultiple, validaRecollidesSollicitud } from '../lib/sollicituds'
+import { entradaEnvasos, teRetorn, type EntradaEnvasos } from '../lib/envasos'
 import { cn } from '../lib/utils'
 import AvisPosteriori from './AvisPosteriori'
 import Desplegable from './Desplegable'
@@ -57,7 +62,10 @@ interface CanalSollicitud {
   recollida_retornada_at: string | null
   kg_declarats: number | null
   motiu_retorn: string | null
-  excedentes: { producto: string | null; variedad: string | null } | null
+  caixes_entregades: number | null
+  envasos_retorn_previst: string | null
+  envasos_observacions: string | null
+  excedentes: { producto: string | null; variedad: string | null; retorn_envasos: string | null } | null
   entidades: { nombre: string | null } | null
 }
 
@@ -68,6 +76,41 @@ function registrable(c: CanalSollicitud): boolean {
   if (c.estado === 'anulada') return false
   const e = estatValidacio(c)
   return e === 'sense_registre' || e === 'retornada'
+}
+
+/** Los envases de una línea con retorno. Componente aparte: nunca uno dentro de otro. */
+function CampsEnvasosLinia({ i, valor, onCanvi, invalid }: {
+  i: number
+  valor: EntradaEnvasos
+  onCanvi: (v: EntradaEnvasos) => void
+  invalid: boolean
+}) {
+  const { t } = useT()
+  return (
+    <div className="grid grid-cols-1 gap-3 rounded-md bg-muted/40 p-2 sm:col-span-2 sm:grid-cols-2" data-testid="smp-rec-envasos">
+      <p className="text-xs font-medium sm:col-span-2">{t('env.bloc_t')}</p>
+      <div>
+        <Label htmlFor={`smp-rec-env-${i}`} className="mb-1.5 block text-xs text-muted-foreground">{t('env.f_envasos')}</Label>
+        <Input id={`smp-rec-env-${i}`} inputMode="numeric" className="text-base md:text-sm"
+          aria-invalid={invalid || undefined}
+          value={valor.envasos} onChange={(e) => onCanvi({ ...valor, envasos: e.target.value })} />
+      </div>
+      <div>
+        <Label htmlFor={`smp-rec-env-previst-${i}`} className="mb-1.5 block text-xs text-muted-foreground">
+          {t('env.f_previst')} {t('po.optional')}
+        </Label>
+        <Input id={`smp-rec-env-previst-${i}`} type="date" className="text-base md:text-sm"
+          value={valor.previst} onChange={(e) => onCanvi({ ...valor, previst: e.target.value })} />
+      </div>
+      <div className="sm:col-span-2">
+        <Label htmlFor={`smp-rec-env-obs-${i}`} className="mb-1.5 block text-xs text-muted-foreground">
+          {t('env.f_observacions')} {t('po.optional')}
+        </Label>
+        <Input id={`smp-rec-env-obs-${i}`} className="text-base md:text-sm" maxLength={400}
+          value={valor.observacions} onChange={(e) => onCanvi({ ...valor, observacions: e.target.value })} />
+      </div>
+    </div>
+  )
 }
 
 interface Props {
@@ -105,7 +148,7 @@ export default function DialegRecollidaMultiproducte({ sollicitudId, equip, onTa
     setQuanInicial(ara)
     // ⚠️ Lista de columnas en UN literal (§7). La RLS deja a la entidad solo las suyas.
     void supabase.from('canalizaciones')
-      .select('id, excedente_id, kg_confirmados, estado, data_hora_recollida, recollida_registrada_at, recollida_validada_at, recollida_retornada_at, kg_declarats, motiu_retorn, excedentes(producto, variedad), entidades(nombre)')
+      .select('id, excedente_id, kg_confirmados, estado, data_hora_recollida, recollida_registrada_at, recollida_validada_at, recollida_retornada_at, kg_declarats, motiu_retorn, caixes_entregades, envasos_retorn_previst, envasos_observacions, excedentes(producto, variedad, retorn_envasos), entidades(nombre)')
       .eq('sollicitud_id', sollicitudId)
       .order('created_at', { ascending: true })
       .then(({ data, error }) => {
@@ -122,6 +165,10 @@ export default function DialegRecollidaMultiproducte({ sollicitudId, equip, onTa
             canalizacion_id: c.id, resultat: 'coincideix',
             kg: c.kg_confirmados != null ? String(c.kg_confirmados) : '',
             kgAssignats: c.kg_confirmados != null ? Number(c.kg_confirmados) : null, motiu: '',
+            // Con retorno, los envases (con las cajas de la asignación puestas).
+            envasos: teRetorn(c.excedentes?.retorn_envasos)
+              ? entradaEnvasos({ lliurats: c.caixes_entregades, previst: c.envasos_retorn_previst, observacions: c.envasos_observacions })
+              : null,
           }
         }
         setLinies(ls)
@@ -254,6 +301,10 @@ export default function DialegRecollidaMultiproducte({ sollicitudId, equip, onTa
                         </div>
                       )}
                     </div>
+                    {l.envasos && l.resultat !== '' && l.resultat !== 'no_recollit' && (
+                      <CampsEnvasosLinia i={i} valor={l.envasos} invalid={!!err && intentat}
+                        onCanvi={(v) => canvia(c.id, { envasos: v })} />
+                    )}
                     {l.resultat === 'no_recollit' && (
                       <p className="text-xs text-aviso">{t('smp.rec_no_recollit_avis')}</p>
                     )}

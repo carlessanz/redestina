@@ -30,7 +30,7 @@ import { opcioFitxa } from '../../lib/opcionsSelector'
 import { comprovaConvenis } from '../../lib/aprovarResposta'
 import {
   FILA_DESTI_BUIDA, FILA_DESTINATARI_BUIDA, MAX_OBSERVACIONS, argumentsOperacio, entitatAdmet,
-  errorOperacio, formInicial, horaMadrid, limitsData, resumKg, textOfertaOperacio,
+  errorOperacio, formInicial, horaMadrid, limitsData, propietariOperacio, resumKg, textOfertaOperacio,
 } from '../../lib/operacioRealitzada'
 import type { FilaDestiOperacio, FilaDestinatari, FormOperacio } from '../../lib/operacioRealitzada'
 import { registraOperacioRealitzada } from '../../lib/operacioRealitzadaApi'
@@ -436,6 +436,29 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
                       valor={form.modalitat} onCanvi={canviaModalitat} className="w-full" />
                   )}
               </div>
+              {/* Envases con retorno (fase 3 de diciembre): si se devuelven y de quién son. */}
+              <div className="min-w-0" data-testid="opr-retorn-envasos">
+                <p id="opr-retorn-l" className={cn(ETIQUETA, 'text-sm font-medium')}>
+                  {t('env.f_retorn')}<span className={OPCIONAL}>{t('po.optional')}</span>
+                </p>
+                <TriaSiNo id="opr-retorn" aria-labelledby="opr-retorn-l" valor={form.retornEnvasos || null}
+                  onChange={(v) => set('retornEnvasos', v === 'si' ? 'si' : 'no')}
+                  opcions={[{ valor: 'si', text: t('c.yes') }, { valor: 'no', text: t('c.no') }]} />
+              </div>
+              {form.retornEnvasos === 'si' && (
+                <div className="min-w-0" data-testid="opr-envasos-propietari">
+                  <p id="opr-propietari-l" className={cn(ETIQUETA, 'text-sm font-medium')}>{t('env.f_propietari')}</p>
+                  <TriaSiNo id="opr-propietari" aria-labelledby="opr-propietari-l" valor={propietariOperacio(form)}
+                    onChange={(v) => set('propietariEnvasos', v === 'fundacio' ? 'fundacio' : 'ofertant')}
+                    opcions={[
+                      { valor: 'ofertant', text: t('env.prop_ofertant') },
+                      { valor: 'fundacio', text: t('env.prop_fundacio') },
+                    ]} />
+                  {!form.propietariEnvasos && (
+                    <p className="mt-1 text-xs text-muted-foreground">{t('env.prop_suggerit')}</p>
+                  )}
+                </div>
+              )}
             </div>
           </section>
 

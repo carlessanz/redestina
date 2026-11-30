@@ -44,7 +44,7 @@
 //    `false` siempre para el alta asistida y dejaría al dinamizador delante de un `42501`
 //    que la pantalla podía haber anticipado.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ExternalLink, Lock, MapPin, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useT } from '../lib/i18n'
@@ -62,7 +62,9 @@ import {
 import { canvisDeDatos, datosDeFila } from '../lib/edicioOferta'
 import { esborraFoto } from '../lib/fotos'
 import { useConfirma } from './DialegConfirma'
-import type { Excedente } from '../types'
+import type { EnvasosPropietari, Excedente } from '../types'
+import { propietariSuggerit, teRetorn } from '../lib/envasos'
+import { fixaPropietariEnvasos } from '../lib/envasosApi'
 import { modalitatsDe } from '../lib/modalitats'
 import {
   ambReglaEspigolada, espigoladaMarcada, ofereixEspigolada, triaEspigolada, triaModalitat,
@@ -328,6 +330,13 @@ export default function FormulariNovaOferta({
    * se vuelve a pisar aunque cambie de producto.
    */
   const [costTocat, setCostTocat] = useState(false)
+  /**
+   * De quién son los envases con retorno (fase 3 de diciembre, 30-11-2026, `20270623100000`).
+   * Solo el EQUIPO lo ve y lo cambia; null = no lo ha tocado (vale `propietariBase`). Se guarda
+   * DESPUÉS de crear o editar con `fixar_propietari_envasos`, solo si difiere de lo que dejará el
+   * trigger (`calFixarPropietari`).
+   */
+  const [propietari, setPropietari] = useState<EnvasosPropietari | null>(null)
   /**
    * MULTIPRODUCTO (fase 6a): los productos que se añaden al primero, uno por fila. El primero
    * sigue en los campos de siempre; sin filas, el alta es exactamente la de un producto.
@@ -620,6 +629,34 @@ export default function FormulariNovaOferta({
     toast.success(t('po.place_saved'))
   }
 
+  /** ¿La oferta, tal como está escrita, lleva envases de vuelta? (El campo «retorn» aplica y dice «Sí».) */
+  function ambRetornEnvasos(): boolean {
+    const c = campos.find((x) => x.clave === 'retorn')
+    return !!c && aplica(c) && teRetorn(datos.retorn)
+  }
+
+  /**
+   * Lo que tendrá la oferta si nadie lo toca: lo que ya tenía (editando, si ni la espigolada ni
+   * el retorno cambian) o la sugerencia del trigger (espigolada → Fundació; si no, el ofertante).
+   */
+  const delaOferta = editar && oferta && teRetorn(oferta.retorn_envasos)
+    && espigoladaMarcada(datos) === !!oferta.espigolada_demanada ? oferta.envasos_propietari ?? null : null
+  const propietariBase: EnvasosPropietari = delaOferta ?? propietariSuggerit(espigoladaMarcada(datos))
+  /** El propietario que se ve: el elegido o el de base. */
+  const propietariVist: EnvasosPropietari = propietari ?? propietariBase
+
+  /** ¿Hay que fijar el propietario tras guardar? Solo si el equipo ha elegido otro que el de base. */
+  function calFixarPropietari(): boolean {
+    return esEquip && ambRetornEnvasos() && propietari !== null && propietari !== propietariBase
+  }
+
+  /** Fija el propietario en las ofertas creadas o editada. Un fallo avisa, no deshace la oferta. */
+  async function desaPropietari(ids: readonly string[]) {
+    const rs = await Promise.all(ids.map((id) => fixaPropietariEnvasos(id, propietariVist)))
+    const ko = rs.find((r) => !r.ok)
+    if (ko && !ko.ok) toast.warning(`${t('env.err_desa_propietari')} ${textError(t, ko)}`)
+  }
+
   async function enviar() {
     if (!productorId) return
     // Antes de llamar al servidor: decir QUÉ falta, no esperar a que conteste con un
@@ -687,6 +724,8 @@ export default function FormulariNovaOferta({
       setError(textError(t, r.error))
       return
     }
+    // El propietario de los envases, si el equipo cambió la sugerencia (en todas las del grupo).
+    if (calFixarPropietari()) await desaPropietari(r.data.ofertes?.map((o) => o.id) ?? [r.data.id])
     marcaProcesVist()
     if (mode === 'crear') esborraEsborrany(productorId)
     // Las fotos que se quitaron de un esborrany ya guardado: ahora que nada las cita, fuera.
@@ -788,7 +827,16 @@ export default function FormulariNovaOferta({
       const c = porClau.get(clau)
       return c ? aplica(c) : true
     })
+    const fixaProp = calFixarPropietari()
     if (Object.keys(canvis).length === 0) {
+      // Solo ha cambiado de quién son los envases: eso, y nada más.
+      if (fixaProp) {
+        await desaPropietari([oferta.id])
+        setEnviant(false)
+        toast.success(t('edit.ok'))
+        await onEditada?.(oferta.estado)
+        return
+      }
       setEnviant(false)
       toast.info(t('edit.err_sense_canvis'))
       await onEditada?.(oferta.estado)
@@ -801,6 +849,7 @@ export default function FormulariNovaOferta({
       setError(code && (CODIS_EDICIO as readonly string[]).includes(code) ? t(`edit.err_${code}`) : textError(t, r.error))
       return
     }
+    if (fixaProp) await desaPropietari([oferta.id])
     await esborraFotesTretes(aEnviar)
     toast.success(r.data?.estado === 'pendent_validacio' && oferta.estado !== 'pendent_validacio'
       ? t('edit.ok_revalidar') : t('edit.ok'))
@@ -1337,8 +1386,8 @@ export default function FormulariNovaOferta({
             )}
             <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {bloc.camps.map((campo) => (
+                <Fragment key={campo.clave}>
                 <div
-                  key={campo.clave}
                   className={cn('min-w-0', (campo.clave === 'observacions' || campo.tipo === 'ubicacio' || campo.tipo === 'dies'
                     || campo.tipo === 'producte' || campo.multiple || campo.format === 'franja'
                     // El valor de coste lleva dos líneas de explicación (fuente y mes): en media
@@ -1362,6 +1411,22 @@ export default function FormulariNovaOferta({
                   {campo.ayuda && <p className="mt-1 text-xs text-muted-foreground">{campo.ayuda}</p>}
                   {campo.tipo === 'producte' && familiaAssignada()}
                 </div>
+                {/* De quién son los envases (fase 3 de diciembre): solo el equipo, con retorno. */}
+                {campo.clave === 'retorn' && esEquip && ambRetornEnvasos() && (
+                  <div className="min-w-0" data-testid="of-envasos-propietari">
+                    <p id="of-envasos-propietari-l" className={cn(ETIQUETA, 'text-sm font-medium')}>{t('env.f_propietari')}</p>
+                    <TriaSiNo id="of-envasos-propietari" aria-labelledby="of-envasos-propietari-l" valor={propietariVist}
+                      onChange={(v) => setPropietari(v === 'fundacio' ? 'fundacio' : 'ofertant')}
+                      opcions={[
+                        { valor: 'ofertant', text: t('env.prop_ofertant') },
+                        { valor: 'fundacio', text: t('env.prop_fundacio') },
+                      ]} />
+                    {propietari === null && delaOferta === null && (
+                      <p className="mt-1 text-xs text-muted-foreground">{t('env.prop_suggerit')}</p>
+                    )}
+                  </div>
+                )}
+                </Fragment>
               ))}
               {/* Los OTROS productos (fase 6a), en el bloque de la cantidad: el primero ya tiene
                   producto y kilos. Ni al editar (es UNA oferta) ni sin bloques (servidor viejo).

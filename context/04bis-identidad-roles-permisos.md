@@ -1039,3 +1039,38 @@ de su asignación, y lo que se desbloquea son las **fechas pasadas**, solo para 
   disponibilidad pasada no pasa a `no_colocada` antes de asignarse.
 - **`proposar_canvis` y `respondre_proposta` no lo admiten**: proponer a la entidad una fecha pasada no tiene sentido.
 - Prueba: `scripts/sql/prova-dates-passades.sql` (37 ok). El arnés tiene dos «denegar» nuevos para las internas.
+
+## Envases con retorno (30-11-2026, `20270623100000`)
+
+Todas jsonb y `es_intern()` (equipo) salvo `registrar_recollida`, que es de la entidad. Errores `22023` con el código
+en `message`.
+
+| RPC | Para qué | Errores propios |
+| --- | --- | --- |
+| `registrar_recollida(…, p_envasos int, p_envasos_retorn_previst date, p_envasos_observacions text)` | Entidad; drop + create, una sola versión | los de envases (abajo) |
+| `registrar_recollida_assistida(…, p_motiu, p_foto, p_envasos, p_envasos_retorn_previst, p_envasos_observacions)` | Equipo; guarda los envases antes de validar (lo emitido lleva las cajas) | ídem |
+| `registrar_recollida_multiple` (misma firma) | Claves por línea `envasos`, `envasos_retorn_previst`, `envasos_observacions` | `envasos_invalids` con `detail {linia, canalizacion_id}` |
+| `fixar_envasos_canalitzacio(p_canalizacion, p_envasos, p_envasos_retorn_previst, p_envasos_observacions)` | Corregir una entrega ya registrada; lo emitido no cambia | ídem |
+| `fixar_propietari_envasos(p_excedente, p_propietari)` | Cambiar la sugerencia del trigger | `oferta_inexistent`, `propietari_invalid`, `sense_retorn` |
+| `registrar_retorn_envasos(p_canalizacion, p_quantitat, p_data, p_nota)` | Retorno parcial o total (`p_data` null = hoy) | `canalitzacio_inexistent`, `canalitzacio_anulada`, `sense_retorn`, `sense_envasos`, `quantitat_invalida`, `data_futura`, `data_anterior_recollida`, `excedeix_pendents`, `nota_llarga` |
+| `anular_retorn_envasos(p_retorn, p_motiu)` | Anular un movimiento | `retorn_inexistent`, `ja_anulat`, `cal_motiu`, `motiu_llarg` |
+| `envasos_seguiment(p_filtres jsonb, p_limit 1..500, p_offset)` | `{total, totals{lliurats, retornats, pendents}, files[]}`; totales de todo lo filtrado | `filtre_desconegut`, `filtre_invalid`, `estat_invalid`, `propietari_invalid`, `rang_invertit`, `limit_invalid`, `offset_invalid` |
+| `registrar_operacio_realitzada(… , p_retorn_envasos boolean, p_envasos_propietari text)` | Drop + create; las `caixes` de cada destinatario llegan a `caixes_entregades` | `propietari_invalid`, `sense_retorn` |
+
+**Errores comunes al guardar envases** (interna `desar_envasos_recollida`): `envasos_invalids` (0..100000),
+`envasos_menys_que_retornats`, `observacions_envasos_llargues`, `retorn_previst_anterior`, `canalitzacio_inexistent` y
+`canalitzacio_anulada`. Un parámetro null no toca su columna; `''` vacía las observaciones.
+
+**`envasos_seguiment`**
+- Filtros: `estat[]` (pendent·parcial·retornat·sense_recompte), `propietari[]`, `entitat[]`, `ofertant[]`, `desde`, `hasta`
+  y `cerca`.
+- Entra una fila si la canalización no está anulada, la oferta tiene retorno, `caixes_entregades` es >0 o null, y la recogida
+  ya ocurrió: registrada, validada, conciliada, con fecha pasada o con algún movimiento.
+- Orden: pendientes y parciales primero, luego por retorno previsto y por fecha de recogida descendente. `endarrerit` = el
+  retorno previsto ya pasó y quedan pendientes.
+
+**Funciones internas, sin EXECUTE**: `desar_envasos_recollida`, `recalcula_envasos_retornats`,
+`envasos_resum_canalitzacio` y los tres triggers.
+
+**Producción**: el frontend publicado llama a las funciones rehechas con argumentos con nombre y sigue resolviendo, pero
+PostgREST tiene que recargar la caché de esquema tras aplicar la migración.

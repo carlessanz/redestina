@@ -22,8 +22,14 @@
 // 🔁 **Venta y maquila sin albarán** (fase 3 de los puntos 4-6, 20270608100200): se registran
 //    igual, pero validar no emite nada: la recogida queda conciliada. La foto (aquí también la de
 //    la receptora) cuelga de la canalización (`documentos_externos.objeto_tipo = 'canalizacion'`).
+//
+// 🔁 **Envases con retorno** (fase 3 de diciembre, 30-11-2026, `20270623100000`): si la oferta
+//    tiene retorno de envases, el bloque «Envasos amb retorn» pide cuántos se lleva la entidad
+//    (obligatorio aquí, precargado con las «Caixes» de la asignación), cuándo los devolverá
+//    (opcional, no antes de la recogida) y una nota (≤400). Van en la misma llamada; en el modo
+//    asistido, antes de validar, así que el ENT y el REC salen con `num_cajas`. Sin retorno, nada.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Loader2, PackageCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { useT } from '../lib/i18n'
@@ -34,7 +40,11 @@ import { textError } from '../lib/textError'
 import { pujarDocumentExtern } from '../lib/documents'
 import { refrescaComptadors } from '../lib/pendentsEquip'
 import { registraRecollida, registraRecollidaAssistida } from '../lib/operacio'
-import type { Operacio } from '../lib/operacio'
+import type { EnvasosRegistre, Operacio } from '../lib/operacio'
+import { argsEnvasos, diaDe, entradaEnvasos, validaEnvasos } from '../lib/envasos'
+import type { EntradaEnvasos } from '../lib/envasos'
+import { carregaEnvasosCanalitzacio } from '../lib/envasosApi'
+import type { EnvasosCanalitzacio } from '../lib/envasosApi'
 import {
   campsAssistit, clauErrorAssistit, clauErrorBase, diferenciaKg, kgDelRegistre, validaRegistre,
   validaRegistreAssistit,
@@ -49,6 +59,57 @@ import { Textarea } from '@/components/ui/textarea'
 
 /** Los errores que son del campo de los kilos (para marcarlo). */
 const ERRORS_KG: string[] = ['rrec.err_kg', 'rrec.err_kg_zero', 'rrec.err_no_menys', 'rrec.err_no_mes']
+/** Los de cada campo de los envases. */
+const ERRORS_ENV_N: string[] = ['env.err_cal_envasos', 'env.err_envasos', 'env.err_menys_que_retornats']
+const ERRORS_ENV_PREVIST: string[] = ['env.err_previst', 'env.err_previst_anterior']
+
+/**
+ * El bloque de los envases (solo con retorno). Fuera del formulario para no definir un
+ * componente dentro de otro (`tests/componentsNiats.test.ts`).
+ */
+function BlocEnvasos({
+  mode, valor, onCanvi, diaRecollida, errorCamp,
+}: {
+  mode: ModeRegistre
+  valor: EntradaEnvasos
+  onCanvi: (v: EntradaEnvasos) => void
+  diaRecollida: string | null
+  errorCamp: string | null
+}) {
+  const { t } = useT()
+  return (
+    <fieldset className="space-y-3 rounded-lg border p-3" data-testid="rrec-envasos">
+      <legend className="px-1 text-sm font-medium">{t('env.bloc_t')}</legend>
+      <p className="text-xs text-muted-foreground">{t('env.bloc_d')}</p>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={`rrec-envasos-${mode}`}>{t('env.f_envasos')}</Label>
+          <Input id={`rrec-envasos-${mode}`} inputMode="numeric" value={valor.envasos}
+            onChange={(e) => onCanvi({ ...valor, envasos: e.target.value })}
+            aria-invalid={errorCamp != null && ERRORS_ENV_N.includes(errorCamp)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`rrec-envasos-previst-${mode}`}>
+            {t('env.f_previst')} <span className="font-normal text-muted-foreground">{t('po.optional')}</span>
+          </Label>
+          <Input id={`rrec-envasos-previst-${mode}`} type="date" value={valor.previst}
+            min={diaRecollida ?? undefined}
+            onChange={(e) => onCanvi({ ...valor, previst: e.target.value })}
+            aria-invalid={errorCamp != null && ERRORS_ENV_PREVIST.includes(errorCamp)} />
+        </div>
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor={`rrec-envasos-obs-${mode}`}>
+            {t('env.f_observacions')} <span className="font-normal text-muted-foreground">{t('po.optional')}</span>
+          </Label>
+          <Textarea id={`rrec-envasos-obs-${mode}`} rows={2} maxLength={400} value={valor.observacions}
+            onChange={(e) => onCanvi({ ...valor, observacions: e.target.value })}
+            placeholder={t('env.f_observacions_ph')}
+            aria-invalid={errorCamp === 'env.err_obs_llargues'} />
+        </div>
+      </div>
+    </fieldset>
+  )
+}
 
 export type ModeRegistre = 'propi' | 'assistit'
 
@@ -90,6 +151,19 @@ export default function RegistraRecollida({
   const [ocupat, setOcupat] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [intentat, setIntentat] = useState(false)
+  // Los envases de la entrega (con retorno): `undefined` mientras se leen; null si no se pudo.
+  const [infoEnv, setInfoEnv] = useState<EnvasosCanalitzacio | null | undefined>(undefined)
+  const [env, setEnv] = useState<EntradaEnvasos>(() => entradaEnvasos())
+  useEffect(() => {
+    let viu = true
+    void carregaEnvasosCanalitzacio(op.canalizacion_id).then((i) => {
+      if (!viu) return
+      setInfoEnv(i)
+      if (i?.retorn) setEnv(entradaEnvasos({ lliurats: i.lliurats, previst: i.previst, observacions: i.observacions }))
+    })
+    return () => { viu = false }
+  }, [op.canalizacion_id])
+  const ambEnvasos = infoEnv?.retorn === true
 
   const venda = op.modalitat === 'venda' || op.modalitat === 'maquila'
   // Fase 3 de los puntos 4-6: una venta o maquila no tiene albarán de Redestina (un OPE heredado
@@ -113,6 +187,9 @@ export default function RegistraRecollida({
     setFoto(null)
     setError(null)
     setIntentat(false)
+    if (infoEnv?.retorn) {
+      setEnv(entradaEnvasos({ lliurats: infoEnv.lliurats, previst: infoEnv.previst, observacions: infoEnv.observacions }))
+    }
     setObert(true)
   }
 
@@ -123,7 +200,11 @@ export default function RegistraRecollida({
 
   const dataIso = data ? new Date(data).toISOString() : null
   const entrada = { resultat, kg, kgAssignats: assignats, observacions: obs, data: dataIso }
-  const problema = assistit ? validaRegistreAssistit(entrada) : validaRegistre(entrada)
+  const diaRecollida = diaDe(data)
+  const problema = (assistit ? validaRegistreAssistit(entrada) : validaRegistre(entrada))
+    ?? (ambEnvasos ? validaEnvasos(env, { diaRecollida, retornats: infoEnv?.retornats ?? null }) : null)
+  /** Lo que va a la base de los envases: solo con retorno. */
+  const envasosArgs = (): EnvasosRegistre | null => (ambEnvasos ? argsEnvasos(env) : null)
   const kgFinal = kgDelRegistre(entrada)
   const dif = diferenciaKg(entrada)
   const ambDiferencia = resultat !== 'coincideix'
@@ -142,6 +223,7 @@ export default function RegistraRecollida({
       kgReals: resultat === 'coincideix' ? null : kgFinal,
       data: dataIso,
       observacions: obs.trim() || null,
+      envasos: envasosArgs(),
     })
     if (!r.ok) {
       setOcupat(false)
@@ -173,6 +255,7 @@ export default function RegistraRecollida({
       data: dataIso,
       observacions,
       motiu,
+      envasos: envasosArgs(),
     })
     if (!r.ok) {
       setOcupat(false)
@@ -288,6 +371,12 @@ export default function RegistraRecollida({
             placeholder={t(assistit ? 'recol.obs_ph' : (ambDiferencia ? 'rrec.motiu_ph' : 'rrec.obs_ph'))} />
           {ambDiferencia && !assistit && <p className="text-xs text-muted-foreground">{t('rrec.incidencia_nota')}</p>}
         </div>
+        {ambEnvasos && (
+          <div className="sm:col-span-2">
+            <BlocEnvasos mode={mode} valor={env} diaRecollida={diaRecollida} errorCamp={errorCamp}
+              onCanvi={(v) => { setEnv(v); setError(null) }} />
+          </div>
+        )}
         {ambFoto && (
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor={`rrec-foto-${mode}`}>{t('recol.foto')}</Label>
@@ -310,7 +399,8 @@ export default function RegistraRecollida({
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="outline" className="h-11 md:h-8" onClick={tanca} disabled={ocupat}>{t('c.cancel')}</Button>
-        <Button className="h-11 whitespace-normal md:h-8" onClick={confirma} disabled={ocupat}>
+        {/* Hasta saber si la oferta lleva envases de vuelta, no se envía: se registraría sin ellos. */}
+        <Button className="h-11 whitespace-normal md:h-8" onClick={confirma} disabled={ocupat || infoEnv === undefined}>
           {ocupat && <Loader2 className="animate-spin" />}
           {t(assistit ? 'rrec.as_go' : 'rrec.go')}
         </Button>

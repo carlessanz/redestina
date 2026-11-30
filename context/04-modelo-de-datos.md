@@ -2176,3 +2176,34 @@ Al comprimir §4 de `AGENTS.md` salieron de allí estos detalles, que solo viví
 - Fichas: `tipus_activitat[]` y `perfil_receptor` jsonb; los iconos de `productos` están en `public/icones-productes/`.
 - La naturalesa efectiva se calcula en el cliente con `naturalesaEfectiva()` (solo cuenta la confirmada).
 - `productores`/`entidades`: `poblacion` siempre es un municipio; si no casa, el texto va a `ubicacio`.
+
+## Envases con retorno (feedback Dani & Sebas 3.5.A-C, 30-11-2026, `20270623100000`)
+
+Por qué: la Fundació no sabía cuántos envases salen de cada productor ni cuándo vuelven (lo llevaba el ARA). Solo
+aplica a ofertas con `retorn_envasos='Sí'` (en la práctica, donación o espigolada).
+
+- **`excedentes.envasos_propietari`** (`ofertant` · `fundacio`). El trigger `excedentes_envasos_propietari` lo rellena:
+  - con retorno y vacío, `fundacio` si `espigolada_demanada` y `ofertant` si no;
+  - sin retorno, lo deja a null;
+  - si cambia `espigolada_demanada` y la misma escritura no fija el propietario, lo vuelve a sugerir.
+  - Al migrar se rellenaron las ofertas que ya tenían retorno. Para cambiarlo, `fixar_propietari_envasos`.
+- **`canalizaciones`**:
+  - `caixes_entregades` = envases recogidos (check ≥0). Nace de `oferta_respuestas.caixes_solicitades` en
+    `aprova_resposta_intern`, así que el ENT y el REC salen con `num_cajas`.
+  - `envasos_retorn_previst date` y `envasos_observacions` (≤400).
+  - `caixes_retornades` es la suma de lo no anulado de `envasos_retorns`; vale null si no hay movimientos.
+  - Las cuatro columnas las protege `canalizaciones_protegeix_envasos`. Solo pasan `redestina.escriu_envasos='on'`,
+    `service_role` y el traspaso de autoría. Si no, `42501 envasos_protegits` (un externo actualiza 0 filas por RLS).
+  - Hasta el 30-11 **nadie escribía `caixes_entregades`**, y el albarán salía sin cajas.
+- **`envasos_retorns`**:
+  - Columnas: `canalizacion_id` (FK cascade), `quantitat` >0, `data`, `nota` ≤400, `registrat_per`, anulación
+    (`anulat_at`, `anulat_per` y `motiu_anulacio`, que van juntos).
+  - Permite retornos parciales con su fecha.
+  - Permisos: RLS de SELECT `es_intern()`; `authenticated` solo SELECT; escritura solo por RPC.
+  - El trigger `envasos_retorns_recompte` mantiene `caixes_retornades`.
+  - Está en `v_ordre` antes que `canalizaciones`. `equip_columnes_autoria()` recoge sus dos FK a `perfiles`.
+- **Al migrar**:
+  - Las 3 canalizaciones con `caixes_retornades` reciben un movimiento «migrado».
+  - Las existentes toman `caixes_entregades` de su respuesta; los ENT y REC en borrador, su `num_cajas`.
+- `registrar_confirmacion` (el enlace antiguo) inserta un movimiento con la diferencia en vez de sobrescribir.
+- Prueba: `scripts/sql/prova-envasos.sql` (96 ok).

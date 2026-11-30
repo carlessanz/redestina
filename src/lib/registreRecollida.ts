@@ -82,6 +82,12 @@ export function diferenciaKg(e: Pick<EntradaRegistre, 'resultat' | 'kg' | 'kgAss
 
 /** Los códigos con los que la base rechaza un registro, con su texto. */
 export const ERRORS_BASE: Record<string, string> = {
+  // Los envases de la recogida (fase 3 de diciembre, `desar_envasos_recollida`, 20270623100000).
+  // Arriba: ninguno contiene a otro de la lista, pero sus mensajes son largos.
+  envasos_menys_que_retornats: 'env.err_menys_que_retornats',
+  envasos_invalids: 'env.err_envasos',
+  observacions_envasos_llargues: 'env.err_obs_llargues',
+  retorn_previst_anterior: 'env.err_previst_anterior',
   resultat_invalid: 'c.error',
   kg_no_coincideixen: 'rrec.err_no_coincideixen',
   kg_invalids: 'rrec.err_kg',

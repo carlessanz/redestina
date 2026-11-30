@@ -3042,3 +3042,38 @@ Plan: Drive `3. Claude Code/2026-11-30-plan-modificaciones-feedback-dani-sebas.m
   - El caso (a), que se salta del 1 al 3 de enero, recorre alta → asignación → recogida en el pasado y comprueba los albaranes
     con la fecha real y 0 avisos.
   - El caso (b) comprueba que la entidad no puede elegir un día pasado.
+
+### Compactación del canónico (30-11-2026)
+
+Salió de §6ter de `AGENTS.md` (el resto ya estaba aquí):
+- Interaccions i seguiment (1.2) tiene tres vistas: `?vista=pendents|historial|previsions`. `FormulariInteraccio` es único
+  (ficha y sección), «Fet» pide el resultado y la previsión no crea oferta.
+- «Estat i papers» de la ficha (`BlocRols`); «Entitats» filtra por `?rol=`.
+- `SelectorNaturalesa`: el equipo siempre; el titular, una sola vez. P8 se aplica en el interés asistido.
+- Los avisos D1 se ven tras aprobar; editar una oferta permite cambiarlo todo salvo el producto y la entidad (D4).
+- Buscador en Aprovacions, Tancament y Plans; «Transformació en obrador» = `maquila`.
+
+### Feedback Dani & Sebas, fase 3: envases con retorno (30-11-2026)
+
+- **Lógica pura** (`src/lib/envasos.ts`, con test `tests/envasos.test.ts`):
+  - vocabulario y clases de estado (endarrerit en `aviso`), `teRetorn` y `propietariSuggerit`;
+  - validación de los envases de la recogida (`validaEnvasos`, `argsEnvasos`), del retorno (`validaRetorn`) y del motivo de anulación;
+  - filtros → `p_filtres` (`per_retornar` = pendent + parcial, por defecto) y `ERRORS_ENVASOS`/`clauErrorEnvasos`.
+- **Llamadas** (`src/lib/envasosApi.ts`, nunca lanzan): `carregaSeguimentEnvasos`, `carregaFilaEnvasos` (la RPC no filtra por id,
+  así que acota por entidad, ofertante y `E-…`), registrar y anular un retorno, `fixar_envasos_canalitzacio` y
+  `fixar_propietari_envasos`.
+- **Pestaña** (`components/envasos/EnvasosPendents`, `TaulaEnvasos`, `DialegEnvasos`):
+  - `Entrades i sortides › ?pestanya=envasos`, con buscador, `BarraFiltres`, totales (`FranjaXifres`) y páginas de 25;
+  - la fila abre el detalle (`?envasos=<canalización>&accio=retorn|corregir`), con los movimientos (anulados tachados con
+    su motivo) y los formularios de retorno, corrección y anulación dentro del mismo diálogo.
+  - En móvil se ven tres columnas.
+- **Recogida**: `RegistraRecollida` (`BlocEnvasos`, entidad y asistida) y `DialegRecollidaMultiproducte` (`CampsEnvasosLinia`)
+  piden «Envasos recollits» (precargado con `caixes_entregades`), la fecha prevista (≥ recogida) y observaciones, solo si la
+  oferta tiene retorno.
+- **Alta** (`FormulariNovaOferta`, solo el equipo) y **operación realizada** (`DialegOperacioRealitzada`): «Propietari dels
+  envasos». Si el equipo cambia la sugerencia, se fija con `fixar_propietari_envasos` tras crear, publicar o editar; en un
+  grupo multiproducto, en todas sus ofertas.
+- **Ficha**: `FitxaOperacio` (y por ella `DialegSortida`) dice «Envasos: X lliurats · Y retornats · Z pendents».
+- **Textos**: claves `env.*` (99, ca y es).
+- **E2E**: `tests/e2e/envasos.e2e.ts` (asignación con 6 cajas → recogida asistida con 5 → ENT/REC con `num_cajas = 5` →
+  retorno parcial → total → anular → `parcial`).

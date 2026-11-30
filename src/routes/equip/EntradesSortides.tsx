@@ -17,6 +17,10 @@
 // (excedent ja collit · espigolada) es un filtro propio (`p_tipus_operacio`), también desde la URL
 // (`?tipus=espigolada`, al llegar), una agrupación del Resum y una columna del Excel.
 //
+// FASE 3 DE DICIEMBRE (30-11-2026): una tercera pestaña, «Envasos pendents de retorn»
+// (`?pestanya=envasos`, `components/envasos/EnvasosPendents`), con sus propios filtros, totales,
+// tabla y detalle; en ella no salen el buscador, la barra ni «Exporta» de las salidas.
+//
 // Patrones copiados del Històric de `OffersList`: la página va atada a la clave de los filtros
 // (cambiar un filtro vuelve a la 1 sin un efecto que la resetee), el buscador va al servidor con
 // espera y cada petición lleva su número para que una respuesta lenta no pise a una nueva.
@@ -49,6 +53,7 @@ import FranjaXifres from '../../components/sortides/FranjaXifres'
 import TaulaSortides from '../../components/sortides/TaulaSortides'
 import TaulaResum from '../../components/sortides/TaulaResum'
 import DialegSortida from '../../components/sortides/DialegSortida'
+import EnvasosPendents from '../../components/envasos/EnvasosPendents'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -258,14 +263,18 @@ export default function EntradesSortides() {
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <CardTitle>{t('sort.title')}</CardTitle>
-          <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" onClick={() => void exporta()}
-            disabled={exportant} data-testid="es-exporta">
-            <FileDown className="size-4" aria-hidden /> {t('sort.exporta')}
-          </Button>
+          {pestanya !== 'envasos' && (
+            <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" onClick={() => void exporta()}
+              disabled={exportant} data-testid="es-exporta">
+              <FileDown className="size-4" aria-hidden /> {t('sort.exporta')}
+            </Button>
+          )}
         </div>
         <p className="mt-1 text-sm text-muted-foreground">{t('sort.subtitle')}</p>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Los envases tienen sus propios filtros (dentro de su pestaña). */}
+        {pestanya !== 'envasos' && (<>
         <Input type="search" placeholder={t('sort.search')} value={cerca} onChange={(e) => setCerca(e.target.value)}
           aria-label={t('sort.search')} data-testid="es-cerca" />
         <BarraFiltres
@@ -285,12 +294,17 @@ export default function EntradesSortides() {
           mostrant={mostrant}
           total={totalSenseFiltres}
         />
+        </>)}
 
         <Tabs value={pestanya} onValueChange={canviaPestanya}>
-          {/* Dos pestañas cortas: caben a 360 px sin la lista que scrollea de Ofertes. */}
-          <TabsList>
-            <TabsTrigger value="sortides" data-testid="es-tab-sortides">{t('sort.tab_sortides')}</TabsTrigger>
-            <TabsTrigger value="resum" data-testid="es-tab-resum">{t('sort.tab_resum')}</TabsTrigger>
+          {/* Tres pestañas: en móvil, el nombre corto de los envases para que quepan a 360 px. */}
+          <TabsList className="w-full sm:w-fit">
+            <TabsTrigger value="sortides" className="px-1 sm:px-2" data-testid="es-tab-sortides">{t('sort.tab_sortides')}</TabsTrigger>
+            <TabsTrigger value="resum" className="px-1 sm:px-2" data-testid="es-tab-resum">{t('sort.tab_resum')}</TabsTrigger>
+            <TabsTrigger value="envasos" className="px-1 sm:px-2" data-testid="es-tab-envasos">
+              <span className="hidden sm:inline">{t('env.tab')}</span>
+              <span className="sm:hidden">{t('env.tab_curt')}</span>
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="sortides" className="space-y-4">
@@ -326,6 +340,11 @@ export default function EntradesSortides() {
                 )}
               </>
             )}
+          </TabsContent>
+
+          <TabsContent value="envasos" className="space-y-4">
+            {/* Montada solo en su pestaña: sus filtros y su lectura no corren con las otras. */}
+            {pestanya === 'envasos' && <EnvasosPendents />}
           </TabsContent>
 
           <TabsContent value="resum" className="space-y-4">

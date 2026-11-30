@@ -149,6 +149,27 @@ export interface ResultatValidaRecollida {
 
 export type ResultatCrida<T> = { ok: true; data: T } | { ok: false; missatge: string; codi: string | null }
 
+/** Los envases de una recogida con retorno (fase 3 de diciembre, `20270623100000`). */
+export interface EnvasosRegistre {
+  envasos: number | null
+  /** `AAAA-MM-DD`. */
+  previst: string | null
+  observacions: string | null
+}
+
+/**
+ * Los tres parámetros de los envases, SOLO si hay envases que mandar: sin retorno la llamada es
+ * la de siempre (la base los tiene con `default null`, y un null no toca la columna).
+ */
+function argsEnvasosRegistre(e: EnvasosRegistre | null | undefined): Record<string, unknown> {
+  if (!e) return {}
+  return {
+    p_envasos: e.envasos,
+    p_envasos_retorn_previst: e.previst,
+    p_envasos_observacions: e.observacions,
+  }
+}
+
 /**
  * «Registra la recollida» (17-10-2026): la entidad receptora dice cuántos kilos se llevó.
  * Queda pendiente de que un admin lo valide: registrar NO emite ningún albarán ni gasta
@@ -160,6 +181,8 @@ export async function registraRecollida(camps: {
   kgReals: number | null
   data: string | null
   observacions: string | null
+  /** Los envases que se lleva (solo con retorno; fase 3 de diciembre, 20270623100000). */
+  envasos?: EnvasosRegistre | null
 }): Promise<ResultatCrida<ResultatRegistreRecollida>> {
   try {
     const { data, error } = await supabase.rpc('registrar_recollida', {
@@ -168,6 +191,7 @@ export async function registraRecollida(camps: {
       p_kg_reals: camps.kgReals,
       p_data: camps.data,
       p_observacions: camps.observacions,
+      ...argsEnvasosRegistre(camps.envasos),
     })
     if (error) return { ok: false, missatge: error.message || 'c.error', codi: error.code ?? null }
     return { ok: true, data: data as ResultatRegistreRecollida }
@@ -223,6 +247,8 @@ export async function registraRecollidaAssistida(camps: {
   data: string | null
   observacions: string | null
   motiu: string | null
+  /** Los envases que se lleva (solo con retorno): se guardan antes de emitir el ENT y el REC. */
+  envasos?: EnvasosRegistre | null
 }): Promise<ResultatCrida<ResultatValidaRecollida & { registrada_per?: string }>> {
   try {
     const { data, error } = await supabase.rpc('registrar_recollida_assistida', {
@@ -232,6 +258,7 @@ export async function registraRecollidaAssistida(camps: {
       p_data: camps.data,
       p_observacions: camps.observacions,
       p_motiu: camps.motiu,
+      ...argsEnvasosRegistre(camps.envasos),
     })
     if (error) return { ok: false, missatge: error.message || 'c.error', codi: error.code ?? null }
     const d = (data && typeof data === 'object' ? data : {}) as ResultatValidaRecollida & { registrada_per?: string }

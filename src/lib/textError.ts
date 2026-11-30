@@ -178,6 +178,15 @@ const CODIS: Record<string, string> = {
   periode_certificat: 'opr.err_periode_certificat',
   id_excedent_invalid: 'opr.err_id_excedent',
   id_excedent_ocupat: 'opr.err_id_excedent',
+  // Envases con retorno (fase 3 de diciembre, 20270623100000): `registrar_operacio_realitzada`,
+  // `fixar_propietari_envasos` y los envases de la recogida. Ninguno contiene a otro de la lista
+  // (`observacions_envasos_llargues` no contiene `observacions_llargues`).
+  propietari_invalid: 'env.err_propietari',
+  sense_retorn: 'env.err_sense_retorn',
+  envasos_menys_que_retornats: 'env.err_menys_que_retornats',
+  envasos_invalids: 'env.err_envasos',
+  observacions_envasos_llargues: 'env.err_obs_llargues',
+  retorn_previst_anterior: 'env.err_previst_anterior',
 }
 
 /** Códigos que algunas Edge Functions y envoltorios devuelven COMO mensaje. */

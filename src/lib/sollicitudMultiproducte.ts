@@ -11,6 +11,7 @@
 import { normalitzaDies } from './diesRecollida'
 import { hhmm } from './franja'
 import { llegeixKg, validaRegistre, type ErrorRegistre } from './registreRecollida'
+import { argsEnvasos, diaDe, validaEnvasos, type EntradaEnvasos, type ErrorEnvasos } from './envasos'
 import type { Modalitat } from '../types'
 
 // ---------------------------------------------------------------------------------------
@@ -340,6 +341,11 @@ export interface LiniaRecollida {
   /** Lo asignado a esa canalización. */
   kgAssignats: number | null
   motiu: string
+  /**
+   * Envases con retorno (fase 3 de diciembre, `20270623100000`): solo si la oferta de esta línea
+   * los lleva de vuelta. Sin ellos, la línea va como siempre.
+   */
+  envasos?: EntradaEnvasos | null
 }
 
 /** El primer problema de cada línea marcada (por `canalizacion_id`) y el general. */
@@ -349,8 +355,8 @@ export function validaRecollidaMultiple(
   ara: Date = new Date(),
   /** Lo registra el equipo: fecha pasada sí, pero del ejercicio en curso (fase 2 de diciembre). */
   equip = false,
-): { perLinia: Record<string, ErrorRegistre | 'rrec.err_motiu_llarg'>; general: string | null } {
-  const perLinia: Record<string, ErrorRegistre | 'rrec.err_motiu_llarg'> = {}
+): { perLinia: Record<string, ErrorRegistre | ErrorEnvasos | 'rrec.err_motiu_llarg'>; general: string | null } {
+  const perLinia: Record<string, ErrorRegistre | ErrorEnvasos | 'rrec.err_motiu_llarg'> = {}
   const marcades = linies.filter((l) => l.resultat !== '')
   if (marcades.length === 0) return { perLinia, general: 'smp.err_cap_resultat' }
   for (const l of marcades) {
@@ -362,7 +368,12 @@ export function validaRecollidaMultiple(
       resultat: l.resultat === 'inferior' ? 'menys' : l.resultat === 'superior' ? 'mes' : 'coincideix',
       kg: l.kg, kgAssignats: l.kgAssignats, observacions: l.motiu, data: quan, ara, equip,
     })
-    if (e) perLinia[l.canalizacion_id] = e
+    if (e) { perLinia[l.canalizacion_id] = e; continue }
+    // Los envases de la línea: el día de la recogida es el común (`quan`) o hoy.
+    if (l.envasos) {
+      const ee = validaEnvasos(l.envasos, { diaRecollida: diaDe(quan ?? ara.toISOString()) })
+      if (ee) perLinia[l.canalizacion_id] = ee
+    }
   }
   return { perLinia, general: null }
 }
@@ -380,6 +391,13 @@ export function liniesRecollida(linies: readonly LiniaRecollida[]): Record<strin
       if (l.resultat === 'coincideix') out.observacions = motiu
       else if (l.resultat === 'no_recollit') out.motiu = motiu
       else { out.observacions = motiu; out.motiu = motiu }
+    }
+    // Los envases (solo con retorno y si se ha recogido): las claves por línea de la RPC.
+    if (l.envasos && l.resultat !== 'no_recollit') {
+      const a = argsEnvasos(l.envasos)
+      out.envasos = a.envasos
+      if (a.previst) out.envasos_retorn_previst = a.previst
+      if (a.observacions) out.envasos_observacions = a.observacions
     }
     return out
   })

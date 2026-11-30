@@ -156,6 +156,10 @@ describe('las claves compuestas cubren todo el vocabulario de la base', () => {
     // La recogida conjunta de una solicitud multiproducto (fase 6c): el `resultat` de cada línea de
     // `registrar_recollida_multiple` (`DialegRecollidaMultiproducte`).
     { que: 'registrar_recollida_multiple resultat', prefijo: 'smp.r_', valores: ['coincideix', 'inferior', 'superior', 'no_recollit'] },
+    // Envases con retorno (fase 3 de diciembre, 20270623100000): el `estat` de `envasos_seguiment()`
+    // y el CHECK de `excedentes.envasos_propietari` (`lib/envasos.ts`).
+    { que: 'envasos_seguiment().estat', prefijo: 'env.estat_', valores: ['pendent', 'parcial', 'retornat', 'sense_recompte'] },
+    { que: 'excedentes.envasos_propietari', prefijo: 'env.prop_', valores: ['ofertant', 'fundacio'] },
     // El estado de la cuenta de una entitat (plan 1, 1D): `estat_acces_org()`.
     { que: 'estat_acces_org().estat', prefijo: 'acc.estat_', valores: ['sense', 'pendent', 'enviat', 'actiu', 'desactivat'] },
     // Las notas internas (plan 1, 1F): el CHECK de `notes_internes.canal`, en la ficha y en el listado.

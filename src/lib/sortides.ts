@@ -161,10 +161,11 @@ export function clauAgrupacio(a: AgrupacioSortides): string {
 // La URL: pestaña y agrupación
 // ---------------------------------------------------------------------------
 
-export type PestanyaSortides = 'sortides' | 'resum'
+/** `envasos` (fase 3 de diciembre, 30-11-2026): «Envasos pendents de retorn». */
+export type PestanyaSortides = 'sortides' | 'resum' | 'envasos'
 
 export function llegeixPestanyaSortides(v: string | null | undefined): PestanyaSortides {
-  return v === 'resum' ? 'resum' : 'sortides'
+  return v === 'resum' || v === 'envasos' ? v : 'sortides'
 }
 
 /** La agrupación del Resum (`?per=`); por defecto, la modalidad (la de la RPC). */

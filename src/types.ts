@@ -290,6 +290,45 @@ export type EstadoExcedente =
 
 export type Modalitat = 'donacio' | 'venda' | 'maquila'
 
+/** Envases con retorno (fase 3 del feedback Dani & Sebas, 30-11-2026, `20270623100000`). */
+export type EnvasosPropietari = 'ofertant' | 'fundacio'
+export type EstatEnvasos = 'pendent' | 'parcial' | 'retornat' | 'sense_recompte'
+
+/** Un movimiento de retorno (`envasos_retorns`), tal como lo da `envasos_seguiment`. */
+export interface EnvasosRetorn {
+  id: string
+  quantitat: number
+  data: string
+  nota: string | null
+  /** Nombre de quien lo registró. */
+  registrat_per: string | null
+  created_at: string
+  anulat_at: string | null
+  motiu_anulacio: string | null
+}
+
+/** Una fila de `envasos_seguiment(p_filtres, p_limit, p_offset)`. */
+export interface EnvasosSeguimentFila {
+  canalizacion_id: string
+  excedente_id: string
+  id_excedente: string | null
+  producto: string | null
+  data_recollida: string | null
+  propietari: EnvasosPropietari | null
+  ofertant_id: string | null
+  ofertant_nom: string | null
+  entitat_id: string | null
+  entitat_nom: string | null
+  lliurats: number | null
+  retornats: number
+  pendents: number | null
+  envasos_retorn_previst: string | null
+  envasos_observacions: string | null
+  estat: EstatEnvasos
+  endarrerit: boolean
+  retorns: EnvasosRetorn[]
+}
+
 export interface Excedente {
   id: string
   /** Formato E-AAMMDD-XXX-YYY-N */
@@ -370,6 +409,8 @@ export interface Excedente {
   /** 17-11-2026: qué envases devolver y cuántos (solo con retorno «Sí»). */
   retorn_envasos_detall?: string | null
   retorn_envasos_quantitat?: number | null
+  /** De quién son los envases con retorno (30-11-2026, `20270623100000`; lo sugiere un trigger). */
+  envasos_propietari?: EnvasosPropietari | null
   /** Hectáreas aproximadas, con el producto en el campo (19-11-2026, opcional). */
   hectarees?: number | string | null
   /** 17-11-2026: los días de recogida (1 = dilluns … 7 = diumenge). */
@@ -388,8 +429,12 @@ export interface Canalizacion {
   entidad_id: string | null
   kg_confirmados: number | null
   kg_reales: number | null
+  /** Envases recogidos (nace de las «Caixes» de la asignación; 30-11-2026). */
   caixes_entregades: number | null
+  /** Suma de los retornos no anulados (`envasos_retorns`, por trigger). */
   caixes_retornades: number | null
+  envasos_retorn_previst?: string | null
+  envasos_observacions?: string | null
   data_hora_recollida: string | null
   albaran_aprofitat: string | null
   albaran_entrada: string | null
