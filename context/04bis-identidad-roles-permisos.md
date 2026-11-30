@@ -1145,3 +1145,23 @@ filtros tipo tienda online (multiselección combinable con contadores), columnas
 
 **Rendimiento** (5.611 canalizaciones sintéticas): entre 57 y 80 ms cada llamada. Arnés: `SORTIDES_ANALISI_*`. Prueba:
 `scripts/sql/prova-sortides-analisi.sql` (65 ok).
+
+## Operació realitzada de varios productos (fase 6, 30-11-2026, `20270626100000`)
+
+`registrar_operacio_realitzada_multiple(p_productor, p_data, p_linies jsonb, p_modalitat, p_ubicacion, p_hora,
+p_espigolada, p_subcausa, p_observacions, p_retorn_envasos, p_envasos_propietari) returns jsonb` (`pot_aprovar`, con sesión;
+`revoke` de `public, anon`).
+
+- **De 2 a 10 líneas, todo o nada.** Cada línea pasa por `registrar_operacio_realitzada()` tal cual: ninguna regla se duplica.
+- **Comunes**: productor, fecha, hora y lugar (solo cabecera). Modalidad, espigolada, subcausa, observaciones, retorno y
+  propietario de envases son comunes pero **la línea los sobrescribe** si trae la clave (aunque sea `null`).
+- **De la línea**: `producto` y `kg` (obligatorios), `destinataris [{entidad_id, kg, preu_kg?, caixes?}]` (≥1), `destins`,
+  `variedad`, `coste_kg`, `id_excedente`, `texto_oferta`. Una clave desconocida → `linia_invalida`.
+- **`producte_repetit`**: mismo producto, variedad y modalidad efectiva en dos líneas (el mismo producto a varias entidades va
+  en una línea). Con otra variedad u otra modalidad, sí.
+- **Errores, en orden**: `42501` → `linies_invalides` → por línea `linia_invalida`·`producte_repetit` (sin escribir) →
+  comunes sin `detail` (`cal_data`, `data_futura`, `fora_exercici`, `productor_inexistent`, `periode_certificat`,
+  `ubicacio_aliena`) → los de cada línea con su SQLSTATE y mensaje intactos. Los de línea llevan `detail` =
+  `{"linia": n, "producto": "…"}` (JSON en texto); la interfaz marca esa tarjeta.
+- Devuelve las ofertas, canalizaciones y albaranes de cada línea más la `disponibilitat`.
+- Arnés: `OPERACIO_MULTIPLE_*` (clon **2.917/2.917 y 43 sin datos**). Prueba: `scripts/sql/prova-operacio-multiple.sql`.

@@ -3,6 +3,11 @@
 // tipus d'operació es un filtro, una agrupación del Resum y una etiqueta en la fila. Solo lectura,
 // pero cuenta con las salidas del clon (donación, venta, maquila y espigolada), así que corre
 // contra el clon.
+//
+// Fase 5 del feedback (30-11-2026): los filtros son el panel de casillas (`PanellFiltres`): en
+// escritorio, una columna; en móvil, una hoja que se abre con «Filtres» y se cierra con «Mostra N
+// sortides». Lo que se prueba a fondo del panel, las columnas y el Excel está en
+// `sortides-filtres.e2e.ts`.
 
 import { expect, test, type Page } from '@playwright/test'
 import { entra, motiuSaltClon, tria } from './ajuda'
@@ -18,9 +23,13 @@ async function xifra(page: Page, clau: string): Promise<number> {
   return Number(text.replace(/[^\d,]/g, '').replace(',', '.'))
 }
 
-async function obreFiltres(page: Page, mobil: boolean): Promise<void> {
-  // En móvil la barra va plegada detrás de «Filtres».
-  if (mobil) await page.getByRole('button', { name: /^Filtres|^Filtros/ }).click()
+/** Marca una opción del panel de filtros (en móvil, abriendo y cerrando la hoja). */
+async function marca(page: Page, mobil: boolean, dim: string, valor: string): Promise<void> {
+  if (mobil) await page.getByTestId('pf-boto').click()
+  const op = page.locator(`[data-testid="pf-opcio"][data-dim="${dim}"][data-valor="${valor}"]`)
+  await expect(op).toBeVisible({ timeout: 30_000 })
+  await op.click()
+  if (mobil) await page.getByTestId('pf-veure').click()
 }
 
 test('la tabla carga y un filtro de modalidad reduce las filas y la cifra', async ({ page }, info) => {
@@ -33,14 +42,17 @@ test('la tabla carga y un filtro de modalidad reduce las filas y la cifra', asyn
   const filesAbans = await files.count()
   expect(filesAbans).toBe(Math.min(25, total))
 
-  await obreFiltres(page, info.project.name === 'mobil')
-  await tria(page.locator('#es-modalitat'), 'venda')
+  await marca(page, info.project.name === 'mobil', 'modalitat', 'venda')
   await expect.poll(() => xifra(page, 'sortides')).toBeLessThan(total)
   const ambFiltre = await xifra(page, 'sortides')
   await expect(files).toHaveCount(Math.min(25, ambFiltre))
-  // Todas las filas que quedan son ventas (la columna de modalidad, desde `md`).
+  // Todas las filas que quedan son ventas. En escritorio, con el panel plegado cabe la columna de
+  // modalidad (con el panel abierto, a 1280 px, no: las columnas que no caben no se pintan).
   if (info.project.name !== 'mobil' && ambFiltre > 0) {
-    await expect(files.first()).toContainText(/Venda|Venta/)
+    await page.getByTestId('pf-boto').click()
+    const cella = files.first().locator('td[data-col="modalitat"]')
+    await expect(cella).toBeVisible()
+    await expect(cella).toContainText(/Venda|Venta/)
   }
 })
 
@@ -90,13 +102,17 @@ test('la modalidad ya no ofrece «espigolada»: es un tipus d\'operació, filtro
   // Cada fila que queda lleva la etiqueta «Espigolada» bajo el producto (a todos los anchos).
   await expect(page.getByTestId('es-tipus-espigolada')).toHaveCount(n)
 
-  await obreFiltres(page, info.project.name === 'mobil')
-  await page.locator('#es-modalitat').click()
-  const llista = page.getByRole('listbox')
-  await expect(llista.locator('[data-valor="donacio"]')).toHaveCount(1)
-  await expect(llista.locator('[data-valor="espigolada"]')).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: /Neteja els filtres|Quitar los filtros/ }).click()
+  // El enlace de antes pasa a ser el filtro del panel (chip y URL nueva).
+  await expect(page).toHaveURL(/f_tipus_operacio=espigolada/)
+  await expect(page.getByTestId('pf-xip')).toHaveCount(1)
+  const mobil = info.project.name === 'mobil'
+  if (mobil) await page.getByTestId('pf-boto').click()
+  const opcio = (v: string) => page.locator(`[data-testid="pf-opcio"][data-dim="modalitat"][data-valor="${v}"]`)
+  await expect(opcio('donacio')).toHaveCount(1, { timeout: 30_000 })
+  await expect(opcio('espigolada')).toHaveCount(0)
+  if (mobil) await page.getByTestId('pf-veure').click()
+  await page.getByTestId('pf-neteja').click()
+  await expect(page.getByTestId('pf-xip')).toHaveCount(0)
 
   // El Resum, agrupado por tipus d'operació: dos grupos como mucho, con su nombre traducido.
   await page.getByTestId('es-tab-resum').click()

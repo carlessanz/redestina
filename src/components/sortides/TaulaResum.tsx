@@ -7,26 +7,29 @@
 // espigolades (`per_tipus_operacio.espigolada`, que también son donación: no se suman aparte).
 // `per_modalitat.espigolada`, que la RPC aún manda, no se lee.
 //
+// FASE 5 DEL FEEDBACK (30-11-2026): sobre `sortides_resum`, con las agrupaciones nuevas (família,
+// causa, comarca, responsable, projecte, trimestre, any); la agrupación viene en el propio resumen.
+//
 // Sin detalle: un grupo no abre nada (AGENTS.md §2, «sin detalle, no»).
 
 import { useT } from '../../lib/i18n'
 import { kg, nombre } from '../../lib/format'
-import { MODALITATS_SORTIDA, clauAgrupacio, clauModalitatCurta, clauTipusOperacio, textGrup } from '../../lib/sortides'
-import type { AgrupacioSortides, ResumSortides, XifresSortides } from '../../types'
+import { MODALITATS_SORTIDA, clauModalitatCurta, clauTipusOperacio } from '../../lib/sortides'
+import { clauPer, textGrupPer } from '../../lib/sortidesAnalisi'
+import type { SortidesResum, SortidesXifres } from '../../types'
 import { usePuntTall } from '../../hooks/usePuntTall'
 import {
   Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 
 interface Props {
-  resum: ResumSortides
-  per: AgrupacioSortides
+  resum: SortidesResum
   buitKey: string
   carregant?: boolean
 }
 
 /** Las celdas de cifras de una fila (grupo o total). */
-function celles(x: XifresSortides) {
+function celles(x: SortidesXifres) {
   return (
     <>
       <TableCell className="text-right whitespace-nowrap tabular-nums">{nombre(x.sortides, 0)}</TableCell>
@@ -40,7 +43,7 @@ function celles(x: XifresSortides) {
   )
 }
 
-export default function TaulaResum({ resum, per, buitKey, carregant }: Props) {
+export default function TaulaResum({ resum, buitKey, carregant }: Props) {
   const { t } = useT()
   const md = usePuntTall('md')
   const xl = usePuntTall('xl')
@@ -49,7 +52,7 @@ export default function TaulaResum({ resum, per, buitKey, carregant }: Props) {
     <Table data-testid="es-resum" aria-busy={carregant || undefined} className={carregant ? 'opacity-60' : undefined}>
       <TableHeader>
         <TableRow>
-          <TableHead>{t(clauAgrupacio(per))}</TableHead>
+          <TableHead>{t(clauPer(resum.per))}</TableHead>
           <TableHead className="text-right">{t('sort.x_sortides')}</TableHead>
           <TableHead className="text-right">{t('sort.x_kg_sortida')}</TableHead>
           <TableHead className="hidden text-right md:table-cell">{t('sort.x_kg_recollits')}</TableHead>
@@ -68,7 +71,7 @@ export default function TaulaResum({ resum, per, buitKey, carregant }: Props) {
           </TableRow>
         ) : resum.grups.map((g) => (
           <TableRow key={g.clau ?? '∅'} data-testid="es-grup">
-            <TableCell className="whitespace-normal"><span className="break-words">{textGrup(per, g, t)}</span></TableCell>
+            <TableCell className="whitespace-normal"><span className="break-words">{textGrupPer(resum.per, g, t)}</span></TableCell>
             {celles(g)}
           </TableRow>
         ))}

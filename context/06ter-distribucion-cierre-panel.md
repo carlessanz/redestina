@@ -3101,3 +3101,36 @@ Salió de §6ter de `AGENTS.md` (el resto ya estaba aquí):
 - **Detalle de la oferta** (`OfferDetail`): «Responsable: Nom» con «Canvia» y, si es espigolada, «Dades de l'espigolada».
 - **E2E** `tests/e2e/espigolades.e2e.ts`: proyecto → espigolada con dos salidas en una sola fila → participantes
   incoherentes (error) → bien → responsable → borrar el proyecto en uso (queda desactivado). A 360 px, sin desbordes.
+
+### Feedback Dani & Sebas, fase 5: Entrades i sortides analizable (30-11-2026)
+
+La pestaña de salidas deja `entrades_sortides`/`_resum` (API heredada, deuda 229) y pasa a `sortides_llistat`,
+`sortides_facetes` y `sortides_resum`.
+- **Panel de filtros** (`components/filtres/PanellFiltres.tsx`, genérico): columna lateral plegable desde `lg`, hoja
+  (`ui/sheet`) por debajo. Buscador libre (300 ms), periodo con cinco rápidos, y una sección plegable por dimensión con
+  `Casella`, contador y kg (buscador dentro de la faceta con >8 opciones; «Mostra'n més»). Chips de lo activo con su × y
+  «Neteja-ho tot»; «Filtres (n)».
+- **Estado** (`lib/filtresMultiples.ts`, `hooks/useFiltresMultiples.ts`): URL `f_<dim>` repetidos (`f_zona=` vacío = sin
+  valor), `localStorage` `redestina-filtres:<clau>:v2` (lee la v1 sin reescribirla). `?tipus=espigolada` viejo se convierte en
+  filtro. Las facetas se releen con 250 ms de espera.
+- **Agrupaciones** del Resum: 14 (`?per=`; `receptor` y `zona` siguen como sinónimos). Orden `?ordre=`.
+- **Columnas** (`MenuColumnes`, `COLUMNES_TAULA` + `columnesVisibles()` en `lib/sortidesAnalisi.ts`): por usuario
+  (`redestina-columnes-sortides:v1:<uid>`); tope por punto de corte (4/7/10/13) y por el ancho medido (`useAmpleElement`),
+  sin scroll horizontal. Lo esencial de las escondidas baja a la celda del producto. A 1280 px con el panel abierto caben 6
+  de las 8 de siempre (deuda 233).
+- **Excel** solo de lo filtrado, todas las columnas, cinco hojas: Sortides, Resum, Espigolades, Envasos y Filtres; nombre
+  `entrades-sortides-<desde|inici>_<hasta|hoy>.xlsx`. `lib/sortidesApi.ts` pagina de 5.000 en 5.000.
+- `lib/sortides.ts` queda con el vocabulario común (se retiró el código de la API vieja; los tipos viejos de `types.ts`,
+  también). Claves `es2.*` (ca y es). E2E `tests/e2e/sortides-filtres.e2e.ts` (dos comarcas + modalidad, contadores =
+  total = SQL; columnas recordadas; Excel leído) y `entrades-sortides.e2e.ts` adaptado.
+
+### Feedback Dani & Sebas, fase 6: varios productos en «Registrar operació realitzada» (30-11-2026)
+
+- `DialegOperacioRealitzada` reescrito: datos comunes una vez (ofertante, fecha, hora, lugar, modalidad, subcausa,
+  observaciones, envases) y una tarjeta por producto (`components/equip/TargetaProducteOperacio.tsx`: producto, kg, variedad,
+  destinatarios y destinos); «Afegir un altre producte» hasta 10. Con una tarjeta llama a la RPC de siempre; con 2 o más, a
+  `registrar_operacio_realitzada_multiple` (`registraOperacioRealitzadaMultiple`).
+- `lib/operacioRealitzada.ts`: `LiniaOperacioMultiple`, `argumentsOperacioMultiple`, `liniaDelError` (lee el `detail`
+  `{linia, producto}` y marca la tarjeta), `clauErrorOperacioMultiple`. Claves `opm.*`.
+- E2E `tests/e2e/operacio-multiple.e2e.ts` (tres productos, dos entidades, un error de línea) y `operacio-realitzada.e2e.ts`
+  (busca un día libre hacia atrás para no caer en un periodo certificado del clon; el buscador de sortides es `pf-cerca`).

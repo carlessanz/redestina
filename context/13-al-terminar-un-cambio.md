@@ -445,3 +445,6 @@
 - **25-11-2026 · la cortina conserva el fragmento `#` de los enlaces de acceso** (`cortina/cortina.ts`, solo frontend y
   middleware): Vitest **2.603 (118 ficheros, 1 saltada)** (+3 en `tests/cortina.test.ts`) + 65 de Deno; script comprobado
   en el navegador (destino y enlaces de idioma con el fragmento; sin duplicarlo en la página de error).
+- **30-11-2026 · feedback Dani & Sebas, fases 1-6** (`20270622100000`…`20270626100000`): Vitest **2.710 (124 ficheros, 1
+  saltada)** + 65 de Deno; arnés del clon **2.917/2.917 y 43 sin datos**. E2E de las fases contra el clon en verde salvo el
+  paso 8b de `circuit-tomaquet` (el CR suma kg de otras pruebas acumuladas en el clon; no es regresión).

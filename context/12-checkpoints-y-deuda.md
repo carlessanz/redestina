@@ -157,6 +157,7 @@ apuntarían a la nada. Un número retirado no se reutiliza jamás.
 
 ⚠️ **25-11-2026 (plan DIC 26, fase 5, `20270619100000`…`100300`): se abren de la 207 a la 212** (flecos de la operación registrada a posteriori): **104 vivas** y la siguiente es la 213.
 
+⚠️ **30-11-2026 (feedback Dani & Sebas, fases 5-6, `20270626100000`): se abren de la 231 a la 233** (operació múltiple y restos de la interfaz de sortides): **124 vivas** y la siguiente es la 234.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 5, `20270625100000`): se abren de la 228 a la 230** (sortides): **121 vivas** y la siguiente es la 231.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 4, `20270624100000`): se abren de la 225 a la 227** (espigolades): **118 vivas** y la siguiente es la 228.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 3, `20270623100000`): se abren de la 222 a la 224** (envases): **115 vivas** y la siguiente es la 225. Refuerza el `drop` de `retorn_envasos_quantitat` (188).
@@ -1084,3 +1085,11 @@ Las 131-135 y la 137 son **decisiones de producto o de política**, no defectos 
      compatibilidad): `drop` cuando el frontend publicado use las RPC nuevas. Precio: poco.
 230. **`cerca` de las sortides busca en los campos de siempre** (no en municipio, proyecto ni responsable) y las facetas de
      ofertant y receptor no limitan el número de opciones (con datos reales serán cientos; el panel lleva buscador).
+231. **La operació realitzada de varios productos no crea `sollicituds_recollida`** (30-11-2026, `20270626100000`): cada
+     canalización nace validada con su ENT y su REC, como en la de un producto, así que no hay un albarán único por la
+     operación ni «Valida totes». Si la Fundació quiere un albarán por operación, es un modelo nuevo. Precio: medio.
+232. **Un mismo `D-AAMMDD-XXX` mezcla los dos orígenes** (alta multiproducto y operació realitzada múltiple): la serie es la
+     de `disponibilitats` y no distingue el origen (sí `excedentes.origen`). Precio: poco si hace falta un prefijo propio.
+233. **A 1280 px con el panel de filtros abierto** solo caben 6 de las 8 columnas de siempre de las sortides (modalitat y
+     estat no se pintan; plegando el panel caben todas; el menú lo dice). Y el botón de cerrar de `ui/sheet` dice «Close»
+     (shadcn). Precio: poco.

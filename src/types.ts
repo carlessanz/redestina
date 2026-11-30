@@ -1973,80 +1973,20 @@ export interface ResultatImportacio {
 }
 
 // ---------------------------------------------------------------------------
-// «Entrades i sortides» (punto 6.7, migración 20270612100000): `entrades_sortides()` y
-// `entrades_sortides_resum()`, solo equipo. Una fila por salida (canalización) de un ofertante
-// a un receptor. Los numéricos pueden llegar como texto: se leen con `Number()` (`lib/sortides.ts`).
+// «Entrades i sortides»: vocabulario común. La fila y las cifras de la vista analizable (fase 5,
+// `sortides_llistat`/`_resum`/`_facetes`) son los tipos `Sortides*`; los de la API heredada
+// (`entrades_sortides`, deuda 229) se retiraron del frontend el 30-11-2026.
 // ---------------------------------------------------------------------------
 /** Modalidad REAL de la salida (`canalizaciones.valorizacion`); la espigolada ya no es modalidad (fase 4). */
 export type ModalitatSortida = 'donacio' | 'venda' | 'maquila'
 /** Tipus d'operació de la oferta (`excedentes.tipus_operacio`, 20270617100000). */
 export type TipusOperacio = 'excedent' | 'espigolada'
 export type EstatSortida = 'pendent' | 'programada' | 'registrada' | 'entregada' | 'confirmada' | 'conciliada' | 'anulada'
-export type AgrupacioSortides = 'ofertant' | 'receptor' | 'producte' | 'modalitat' | 'tipus_operacio' | 'mes' | 'zona' | 'estat'
 export interface AlbaraSortida {
   id: string
   tipo: 'ENT' | 'OPE' | 'REC'
   numero: string | null
   estado: string
-}
-export interface FilaSortida {
-  canalizacion_id: string
-  excedente_id: string | null
-  id_excedente: string | null
-  espigolada_id: string | null
-  created_at: string
-  /** `AAAA-MM-DD` (día de Madrid): la recogida real, la prevista, la conciliación o el alta. */
-  data_sortida: string
-  productor_id: string | null
-  productor_nom: string | null
-  productor_org: string | null
-  entidad_id: string | null
-  entidad_nom: string | null
-  entidad_org: string | null
-  producto: string | null
-  variedad: string | null
-  kg_sortida: number | null
-  kg_recollits: number | null
-  modalitat: ModalitatSortida
-  tipus_operacio: TipusOperacio
-  estat: EstatSortida
-  causa_codigo: string | null
-  municipi: string | null
-  municipi_ine: string | null
-  zona: string | null
-  caixes_entregades: number | null
-  caixes_retornades: number | null
-  preu_kg: number | null
-  valor: number | null
-  albara_ent: AlbaraSortida | null
-  albara_rec: AlbaraSortida | null
-  /** Oferta registrada a posteriori (`origen = 'registre'`, 20270619100300). */
-  registre_posteriori?: boolean
-}
-export interface EntradesSortides {
-  total: number
-  kg_sortida: number
-  kg_recollits: number
-  files: FilaSortida[]
-}
-export interface XifresModalitat {
-  sortides: number
-  kg_sortida: number
-  kg_recollits: number
-}
-export interface XifresSortides extends XifresModalitat {
-  ofertants: number
-  receptors: number
-  /** Ofertas distintas de tipo espigolada (20270618100000). */
-  espigolades: number
-  /** Llega aún `per_modalitat.espigolada` (OBSOLETA, para el frontend viejo): no se lee. */
-  per_modalitat: Record<ModalitatSortida, XifresModalitat>
-  per_tipus_operacio: Record<TipusOperacio, XifresModalitat>
-}
-export type GrupSortides = XifresSortides & { clau: string | null; etiqueta: string | null }
-export interface ResumSortides {
-  total: XifresSortides
-  grups: GrupSortides[]
 }
 
 // --- «Interaccions i seguiment» (proceso 1.2, 20270616100000 + 20270616100100) ---

@@ -104,8 +104,26 @@ select pg_temp.usuari('hola+superadmin@carlessanz.com')         as u_super,
        'cee74104-a3ef-4df4-8d86-c2499ce243a4'::uuid             as e_empresa, -- Empresa receptora de prova
        'd87f0de1-e6b1-4d91-9a4a-c7cd4cf0409c'::uuid             as e_obrador, -- Obrador de prova (maquila)
        (now() at time zone 'Europe/Madrid')::date               as hoy,
-       greatest((now() at time zone 'Europe/Madrid')::date - 10,
-                date_trunc('year', (now() at time zone 'Europe/Madrid')::date)::date) as dia;
+       -- Hoy−10 (o el 1 de enero), saltando hacia atrás los días que ya cubre un periodo certificado
+       -- del ofertante o un CR de las entidades de prueba (el clon los tiene de días recientes; sin
+       -- esto, el caso 1 chocaba con `periode_certificat`). Si no queda ninguno, null y el caso 1 falla.
+       (select d::date
+          from generate_series(greatest((now() at time zone 'Europe/Madrid')::date - 10,
+                                        date_trunc('year', (now() at time zone 'Europe/Madrid')::date)::date),
+                               date_trunc('year', (now() at time zone 'Europe/Madrid')::date)::date,
+                               interval '-1 day') d
+         where not exists (select 1 from cierres_periodo cp
+                            where cp.productor_id = '75eb2254-32c9-472a-91f5-22e0e6a758cd' and cp.abast = 'periode'
+                              and cp.certificado_numero is not null
+                              and d::date between cp.periodo_desde and cp.periodo_hasta)
+           and not exists (select 1 from cierres_receptor cr
+                            where cr.entidad_id in ('3341114b-5b61-42cf-842e-0b94e103157b',
+                                                    '3949fbf9-06c2-4425-9e9b-7dbbfb15f019',
+                                                    'cee74104-a3ef-4df4-8d86-c2499ce243a4',
+                                                    'd87f0de1-e6b1-4d91-9a4a-c7cd4cf0409c')
+                              and cr.certificado_numero is not null
+                              and d::date between cr.periodo_desde and cr.periodo_hasta)
+         order by d desc limit 1) as dia;
 grant select on ctx to authenticated;
 
 create temp table avisos0 as select count(*) as n from avisos;
@@ -398,7 +416,7 @@ select pg_temp.ok((select pg_temp.com((select u_prod from ctx),
                   'un extern amb uuid inventat: 42501 (permis abans que existencia)');
 select pg_temp.ok((select not has_function_privilege('authenticated', 'public.siglas_oferta(text)', 'EXECUTE')
                           and not has_function_privilege('anon',
-                            'public.registrar_operacio_realitzada(uuid,text,numeric,date,text,jsonb,jsonb,text,uuid,boolean,text,time,numeric,text,text,text)',
+                            'public.registrar_operacio_realitzada(uuid,text,numeric,date,text,jsonb,jsonb,text,uuid,boolean,text,time,numeric,text,text,text,boolean,text)',
                             'EXECUTE')),
                   'siglas_oferta interna; anon sense EXECUTE a la RPC');
 select pg_temp.ok((select count(*) = 0 from public.auditoria_funcions_obertes()),

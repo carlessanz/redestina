@@ -243,15 +243,14 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
 - **Diagnóstico**: escribe solo `es_intern()` (`42501` también sobre lo suyo, D5): `desar_excedents_diagnostic`
   (reemplaza el conjunto, conserva acciones) y `fixar_estat_accio` (A3).
   Lectura: `diagnostic_estat`, `diagnostic_datos` (la usa `diagnostic-pdf`). `fixar_lloc_principal` (A4).
-- **Entrades i sortides (6.7)**: `entrades_sortides(<9 filtros>, p_tipus_operacio, p_limit, p_offset)` y `…_resum(…, p_per)`,
-  del equipo, solo lectura (API heredada, deuda 229); `p_modalitat` = la REAL; el estado, `estat_recollida_canalitzacio()`.
-- **Sortides analizable (fase 5, `20270625100000`; `context/04bis`)**: `sortides_llistat(p_filtres, p_ordre, p_limit ≤5000,
-  p_offset)`, `sortides_resum(p_filtres, p_per)`, `sortides_facetes(p_filtres)` (contador por opción con los demás filtros).
-  Filtros jsonb multiselección (`null` = sin valor). La fila y los filtros, solo en la interna `sortides_files` (columna
-  `falla`); `sortides_base` es su envoltorio. `valor_cost` = kg × `coste_kg` (D2); `valor` sigue siendo el de antes.
-- **Operació realitzada (3.7)**: `registrar_operacio_realitzada(p_productor, p_producto, p_kg, p_data, p_modalitat,
-  p_destinataris, p_destins, …)` (`pot_aprovar`, con sesión) registra en un acto: oferta `origen='registre'` → asignación →
-  recogida validada con la fecha real → destinos; solo ejercicio en curso y fuera de periodo certificado; sin avisos.
+- **Sortides (6.7 · fase 5; `context/04bis`)**, del equipo y de lectura: `sortides_llistat(p_filtres, p_ordre, p_limit ≤5000,
+  p_offset)`, `sortides_resum(p_filtres, p_per)`, `sortides_facetes(p_filtres)` (contador con los demás filtros); filtros jsonb
+  multiselección (`null` = sin valor), lógica solo en la interna `sortides_files` (`falla`); `valor_cost` = kg × `coste_kg`.
+  `entrades_sortides`/`_resum` quedan para el frontend viejo (deuda 229).
+- **Operació realitzada (3.7)**: `registrar_operacio_realitzada(…)` (`pot_aprovar`, con sesión): en un acto, oferta
+  `origen='registre'` → asignación → recogida validada con la fecha real → destinos; ejercicio en curso, fuera de periodo
+  certificado, sin avisos. **`…_multiple(p_productor, p_data, p_linies, …comunes)`** (fase 6): 2-10 líneas, todo o nada, cada
+  una por la de un producto, agrupadas en una `disponibilitats`; `detail` `{linia, producto}` (`context/04bis`).
 - 🔴 **Fecha pasada (3.5.D, 30-11)**: con sesión del equipo, la disponibilidad, la asignación y la recogida admiten días
   pasados del ejercicio en curso fuera de periodo certificado (interna `comprova_data_operativa` → `fora_exercici`·
   `periode_certificat`); externos, `hora_passada` como siempre. Sin avisos (`registre_posteriori`); precio del mes real
@@ -346,14 +345,16 @@ Lo que manda hoy, en una línea cada uno:
 - **Alta de oferta por bloques** (`FormulariNovaOferta`): **Espigolada** solo con el producto en el campo
   (`lib/modalitatsOferta.ts`); disponible = hoy + 2; **causa por su subcausa** (`lib/causes.ts`).
 - **Productes** (D1-D2, `context/06ter`): Catàleg (precio: último mes validado o el manual) · Preus · Càrregues.
-- **Entrades i sortides** (6.7, `context/06ter`): una fila por salida; modalidad REAL y **tipus d'operació** aparte
-  (filtro, `?per=`, Excel; `lib/sortides.ts`); la fila abre `FitxaOperacio` (`?canalitzacio=`).
+- **Entrades i sortides** (6.7 · fase 5, `context/06ter`): una fila por salida (abre `FitxaOperacio`, `?canalitzacio=`);
+  `PanellFiltres` lateral (hoja en móvil; URL `f_<dim>`, `useFiltresMultiples`), «Columnes» por usuario sin scroll
+  (`columnesVisibles`), Resum `?per=` y Excel de solo lo filtrado (`lib/sortidesAnalisi.ts`, `lib/sortidesApi.ts`).
 - **Ofertes del equipo** (`context/06ter`, `lib/llistatOfertes.ts`): orden por Disponibilitat (vencidas arriba), **sin
   referencia**; filtros tipus d'operació y modalidad prevista; pestañas por `?tab=` (con Històric). Canalització, sin cerradas.
 - **Multiproducto** (fase 6, `context/06ter`): el alta asistida pregunta «Un producte / Diversos productes»
   (`productes` solo con ≥2); `DisponibilitatMultiproducte`, Mercat `?disponibilitat=`, solicitud en Aprovacions,
   `?recollida=<sollicitud>` y «Valida totes» (`lib/altaMultiproducte.ts`, `lib/sollicitudMultiproducte.ts`).
-- **Registrar operació realitzada** (3.7): `DialegOperacioRealitzada` → la RPC con la sesión; `BadgeRegistrePosteriori`.
+- **Registrar operació realitzada** (3.7): `DialegOperacioRealitzada` (comunes + una `TargetaProducteOperacio` por producto,
+  hasta 10; con ≥2, la `_multiple`); `BadgeRegistrePosteriori`.
   **Registro a posteriori** (3.5.D): para el equipo, los selectores de fecha empiezan el 1 de enero (`lib/datesPassades.ts`)
   y `AvisPosteriori` lo dice; fuera de la disponibilidad, solo avisa.
 - **Envases con retorno** (3.5.A-C; `lib/envasos.ts`, `components/envasos/`): propietario en el alta del equipo y en la
@@ -407,7 +408,7 @@ un alta manda el acceso por correo (`enviar-acceso`).
   `select`; **la lista de columnas de un `.select()` va en un solo literal**. `.in()` largo: `perLots()`.
 - Migraciones `AAAAMMDDHHMMSS_desc.sql`, nunca editar una aplicada; **su número es el del
   fichero** (`aplicar-migracion.ts` lo registra así; `apply_migration` del MCP no se usa).
-  Compatibles hacia atrás con el frontend publicado. Última: `20270625100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
+  Compatibles hacia atrás con el frontend publicado. Última: `20270626100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
 - **Una sola rama en git (`main`) y en Supabase** (branching desactivado: las Edge Functions
   **no se despliegan con el push**).
 - El CLI dentro del sandbox necesita `HOME` escribible y `api.supabase.com` permitido; `db push`
@@ -530,10 +531,10 @@ git config core.hooksPath .githooks            # una vez por clon
 altas y checklist de ficha; 10 **datos reales de la Fundación** en `parametros_documentales`
 (Configuració › Fundació); 11 textos legales; 12 casar `municipio_ine` de las ubicaciones; 13 a qué causa nueva van FC y GD.
 
-**Deuda abierta (121 vivas; siguiente: 231; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
+**Deuda abierta (124 vivas; siguiente: 234; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
 **138** · **143** · **146** · **149** · **151-156** · **157-164** (flecos de la firma) · **165-167** y **171** (importador) ·
 **169** (cambio de correo) · **170** · **172**/**179** (`drop` pendientes) · **173** · **181-189** · **191** · **192** (modelo
-heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases) · **225-227** (espigolades) · **228-230** (sortides). Decisión con precio nueva: **221** (enero).
+heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases) · **225-227** (espigolades) · **228-230·233** (sortides) · **231-232** (operació múltiple). Decisión con precio nueva: **221** (enero).
 Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 **133·134** (frenos), **137**, **141**, **148**. El resto (entradas 4–116), en §12bis.
 
@@ -542,10 +543,10 @@ Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 ## 13. Al terminar cualquier cambio
 
 1. **`npm run check`** en verde (tipos, `lint`, `vitest run`, `deno check`, `deno test` del PDF).
-   **Referencia: 2.677 de Vitest (122 ficheros, 1 saltada) + 65 de Deno.**
+   **Referencia: 2.710 de Vitest (124 ficheros, 1 saltada) + 65 de Deno.**
 2. `npm run build` si toca `src/`.
 3. `deno run -A scripts/comprobar-rls.ts` si toca datos, políticas o roles.
-   **Referencia: clon 2.903/2.903 y 43 sin datos (30-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
+   **Referencia: clon 2.917/2.917 y 43 sin datos (30-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
 4. E2E de lo tocado contra el clon (`tests/e2e/*.e2e.ts`; el circuito: `circuit-tomaquet`).
 5. Publicar con `/publicar` (base → funciones → frontend).
 6. Estilos solo con tokens; un token nuevo va a `tokens.json`, `index.css` y `preview.html`.

@@ -30,11 +30,16 @@ const DOBLE_ROL = 'Doble rol de prova'
 const BOTO = /^Registrar operació realitzada$|^Registrar operación realizada$/
 const inici = new Date().toISOString()
 
-/** Hace diez días, en Madrid (`AAAA-MM-DD`). */
-const DATA = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' })
+/**
+ * El día de la operación: hace diez días o, si cae en un periodo certificado del donante o de
+ * las dos entidades (el clon tiene certificados de recepción que cubren días recientes y
+ * `periode_certificat` lo rechazaría), el más reciente anterior que no (como
+ * `prova-operacio-multiple.sql`). Lo fija `beforeAll`.
+ */
+let DATA = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' })
   .format(new Date(Date.now() - 10 * 86_400_000))
 const AVUI = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date())
-const DATA_ES = DATA.split('-').reverse().join('/')
+let DATA_ES = DATA.split('-').reverse().join('/')
 
 let prod = ''
 let social = ''
@@ -66,6 +71,21 @@ test.beforeAll(({}, info) => {
   asseguraConveniVigent('productor', prod)
   asseguraConveniVigent('entidad', social)
   if (dobleRol) asseguraConveniVigent('entidad', dobleRol)
+  const lliure = sql(`
+    select d::date
+      from generate_series('${DATA}'::date, date_trunc('year', '${DATA}'::date)::date, interval '-1 day') d
+     where not exists (select 1 from cierres_periodo cp
+                        where cp.productor_id = '${prod}' and cp.certificado_numero is not null
+                          and d::date between cp.periodo_desde and cp.periodo_hasta)
+       and not exists (select 1 from cierres_receptor cr
+                        where cr.entidad_id in ('${social}', '${dobleRol || social}')
+                          and cr.certificado_numero is not null
+                          and d::date between cr.periodo_desde and cr.periodo_hasta)
+     order by d desc limit 1`)
+  if (lliure) {
+    DATA = lliure
+    DATA_ES = DATA.split('-').reverse().join('/')
+  }
 })
 
 test.beforeEach(({}, info) => {
@@ -74,7 +94,7 @@ test.beforeEach(({}, info) => {
   test.skip(info.project.name !== 'escriptori', 'Emet numeració: una sola passada, a escriptori')
 })
 
-test('1-2. el super_admin registra una donació de fa deu dies a dues entitats, amb sobrant a un destí', async ({ page }) => {
+test('1-2. el super_admin registra una donació de fa uns dies a dues entitats, amb sobrant a un destí', async ({ page }) => {
   test.skip(process.env.E2E_ESCRIU !== '1', 'Escriu al clon: només amb E2E_ESCRIU=1')
   test.skip(DATA.slice(0, 4) !== AVUI.slice(0, 4), 'Fa deu dies era un altre exercici')
   expect(dobleRol, 'cal la segona entitat social de prova').toMatch(/^[0-9a-f-]{36}$/)
@@ -146,7 +166,11 @@ test('1-2. el super_admin registra una donació de fa deu dies a dues entitats, 
 
   // Entrades i sortides: les dues sortides, amb la data i el distintiu.
   await page.goto('/equip/entrades-sortides')
-  await page.getByTestId('es-cerca').fill(codi)
+  // El buscador vive en el panel de filtros (en móvil, dentro de la hoja).
+  const cerca = page.getByTestId('pf-cerca')
+  if (!(await cerca.isVisible())) await page.getByTestId('pf-boto').click()
+  await cerca.fill(codi)
+  if (await page.getByTestId('pf-veure').isVisible()) await page.getByTestId('pf-veure').click()
   const files = page.getByTestId('es-fila')
   await expect(files).toHaveCount(2, { timeout: 30_000 })
   for (const f of await files.all()) {

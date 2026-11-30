@@ -15,11 +15,14 @@
 // 🔴 El texto de la oferta («Comparteix», deuda 208) sale de `textoOfertaDeDades()`, el módulo
 //    hoja `_shared/textOferta.ts` que usa el servidor en el alta: importado, no copiado (§7).
 
-import type { DestiOperacio, DestinatariOperacio, EnvasosPropietari, Modalitat } from '../types'
+import type {
+  DestiOperacio, DestinatariOperacio, EnvasosPropietari, Modalitat, ResultatOperacioRealitzada,
+} from '../types'
 import { kgDeText } from './destiFinal'
 import { propietariSuggerit } from './envasos'
 import { modalitatsDelTipus } from './modalitats'
 import { modalitatsDeLaNaturalesa } from './naturalesa'
+import { llegeixDetall } from './sollicitudMultiproducte'
 import { textoOfertaDeDades } from '../../supabase/functions/_shared/textOferta.ts'
 import { trobaSubcausa, type CausaAmbSubcauses } from '../../supabase/functions/_shared/causes.ts'
 
@@ -135,26 +138,35 @@ export function horaMadrid(ara: Date = new Date()): string {
 const DIA = /^\d{4}-\d{2}-\d{2}$/
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/
 
-/**
- * Qué impide registrar, como clave i18n (`opr.err_*`), o `null` si se puede. En el orden en que
- * se rellena el formulario, para señalar el primer problema y no el último.
- */
-export function errorOperacio(form: FormOperacio, avui: string, araHora?: string): string | null {
-  if (!form.productor) return 'opr.err_productor'
-  if (!form.producte.trim()) return 'opr.err_producte'
-  const kg = kgDeText(form.kg)
+/** El producto y sus kg: lo primero que se rellena de cada producto. */
+function errorProducteBase(p: Pick<FormOperacio, 'producte' | 'kg'>): string | null {
+  if (!p.producte.trim()) return 'opr.err_producte'
+  const kg = kgDeText(p.kg)
   if (kg == null || kg <= 0 || kg > 1_000_000) return 'opr.err_kg'
-  if (!DIA.test(form.data)) return 'opr.err_data'
-  if (form.data > avui) return 'opr.err_data_futura'
-  if (form.data.slice(0, 4) !== avui.slice(0, 4)) return 'opr.err_fora_exercici'
-  if (form.hora) {
-    if (!HORA.test(form.hora)) return 'opr.err_hora'
-    if (form.data === avui && araHora && form.hora > araHora) return 'opr.err_hora_futura'
-  }
-  if (!form.modalitat) return 'opr.err_modalitat'
-  if (form.tipus === 'espigolada' && form.modalitat !== 'donacio') return 'opr.err_espigolada'
+  return null
+}
 
-  const destinataris = form.destinataris.filter((f) => !filaDestinatariBuida(f))
+/** Fecha, hora, modalidad y tipo de operación: lo común de la operación. */
+function errorDataModalitat(
+  c: Pick<FormOperacio, 'data' | 'hora' | 'modalitat' | 'tipus'>, avui: string, araHora?: string,
+): string | null {
+  if (!DIA.test(c.data)) return 'opr.err_data'
+  if (c.data > avui) return 'opr.err_data_futura'
+  if (c.data.slice(0, 4) !== avui.slice(0, 4)) return 'opr.err_fora_exercici'
+  if (c.hora) {
+    if (!HORA.test(c.hora)) return 'opr.err_hora'
+    if (c.data === avui && araHora && c.hora > araHora) return 'opr.err_hora_futura'
+  }
+  if (!c.modalitat) return 'opr.err_modalitat'
+  if (c.tipus === 'espigolada' && c.modalitat !== 'donacio') return 'opr.err_espigolada'
+  return null
+}
+
+/** El reparto de UN producto: entidades, destinos y que los kg cuadren. */
+function errorRepartiment(
+  p: Pick<FormOperacio, 'kg' | 'destinataris' | 'destins'>, modalitat: Modalitat | '',
+): string | null {
+  const destinataris = p.destinataris.filter((f) => !filaDestinatariBuida(f))
   if (destinataris.length === 0) return 'opr.err_cal_destinatari'
   const vistes = new Set<string>()
   for (const f of destinataris) {
@@ -163,25 +175,40 @@ export function errorOperacio(form: FormOperacio, avui: string, araHora?: string
     vistes.add(f.entitat)
     const k = kgDeText(f.kg)
     if (k == null || k <= 0) return 'opr.err_kg_entitat'
-    if (form.modalitat === 'venda') {
-      const p = kgDeText(f.preu)
-      if (p == null || p < 0) return 'opr.err_cal_preu'
+    if (modalitat === 'venda') {
+      const pr = kgDeText(f.preu)
+      if (pr == null || pr < 0) return 'opr.err_cal_preu'
     }
     if (f.caixes.trim()) {
       const c = Number(f.caixes.trim())
       if (!Number.isInteger(c) || c < 0) return 'opr.err_caixes'
     }
   }
-  for (const d of form.destins.filter((x) => !filaDestiBuida(x))) {
+  for (const d of p.destins.filter((x) => !filaDestiBuida(x))) {
     if (!d.desti) return 'opr.err_desti'
     const k = kgDeText(d.kg)
     if (k == null || k <= 0) return 'opr.err_kg_desti'
   }
-  const { queden } = resumKg(form)
+  const { queden } = resumKg(p)
   if (queden > 0) return 'opr.err_queden'
   if (queden < 0) return 'opr.err_sobren'
-  if (form.observacions.trim().length > MAX_OBSERVACIONS) return 'opr.err_observacions'
   return null
+}
+
+function errorObservacions(c: Pick<FormOperacio, 'observacions'>): string | null {
+  return c.observacions.trim().length > MAX_OBSERVACIONS ? 'opr.err_observacions' : null
+}
+
+/**
+ * Qué impide registrar, como clave i18n (`opr.err_*`), o `null` si se puede. En el orden en que
+ * se rellena el formulario, para señalar el primer problema y no el último.
+ */
+export function errorOperacio(form: FormOperacio, avui: string, araHora?: string): string | null {
+  if (!form.productor) return 'opr.err_productor'
+  return errorProducteBase(form)
+    ?? errorDataModalitat(form, avui, araHora)
+    ?? errorRepartiment(form, form.modalitat)
+    ?? errorObservacions(form)
 }
 
 /** Los argumentos de `registrar_operacio_realitzada()`, con nombre (los de la RPC). */
@@ -318,3 +345,193 @@ export const CODIS_OPERACIO = [
   // 20270623100000: el retorno y el propietario de los envases.
   'propietari_invalid', 'sense_retorn',
 ] as const
+
+// ---------------------------------------------------------------------------------------
+// VARIOS productos en una operación (feedback Dani & Sebas 3.6; fase 6 de diciembre,
+// `registrar_operacio_realitzada_multiple()`, 20270626100000).
+//
+// El diálogo guarda lo COMÚN una vez (productora, fecha, hora, lugar, tipo de operación,
+// modalidad, causa, observaciones y envases) y una lista de PRODUCTOS (producto, variedad, kg,
+// entidades y destinos del sobrante). Con un producto se llama a la RPC de siempre
+// (`argumentsOperacio` sobre `formDeLinia`); con dos o más, a la nueva, que pasa cada línea por
+// la de un producto en una transacción y las agrupa en una disponibilitat `D-…`.
+//
+// La interfaz NO sobrescribe lo común por línea (la RPC lo admite: `modalitat`, `espigolada`…
+// en la línea); cada línea lleva solo lo suyo.
+// ---------------------------------------------------------------------------------------
+
+/** Lo que es de cada producto (el resto del formulario es común a la operación). */
+export const CAMPS_PRODUCTE = ['producte', 'varietat', 'kg', 'destinataris', 'destins'] as const
+type CampProducte = typeof CAMPS_PRODUCTE[number]
+
+/** Un producto de la operación, tal como se teclea. */
+export type ProducteOperacio = Pick<FormOperacio, CampProducte>
+/** Lo común de la operación, tal como se teclea. */
+export type ComunsOperacio = Omit<FormOperacio, CampProducte>
+
+/** Tope de la RPC (`linies_invalides`: de 2 a 10). */
+export const MAX_PRODUCTES = 10
+
+/** Un producto vacío, con una fila de entidad para rellenar. */
+export function producteBuit(): ProducteOperacio {
+  return { producte: '', varietat: '', kg: '', destinataris: [{ ...FILA_DESTINATARI_BUIDA }], destins: [] }
+}
+
+/**
+ * El producto que se añade: vacío, pero con las MISMAS entidades que el anterior (sin kg, precio
+ * ni cajas), porque lo habitual es que varios productos vayan a las mismas entidades.
+ */
+export function producteSeguent(anterior: ProducteOperacio | undefined): ProducteOperacio {
+  const ents = (anterior?.destinataris ?? []).filter((d) => d.entitat)
+  return {
+    ...producteBuit(),
+    destinataris: ents.length ? ents.map((d) => ({ ...FILA_DESTINATARI_BUIDA, entitat: d.entitat })) : [{ ...FILA_DESTINATARI_BUIDA }],
+  }
+}
+
+/** Parte un formulario en lo común y su producto. */
+export function separaForm(form: FormOperacio): { comuns: ComunsOperacio; producte: ProducteOperacio } {
+  const { producte, varietat, kg, destinataris, destins, ...comuns } = form
+  return { comuns, producte: { producte, varietat, kg, destinataris, destins } }
+}
+
+/** El formulario de UN producto: lo común más ese producto (para validar, argumentos y texto). */
+export function formDeLinia(comuns: ComunsOperacio, p: ProducteOperacio): FormOperacio {
+  return { ...comuns, ...p }
+}
+
+/** Lo que se enseña de una tarjeta plegada: producto, kg y cuántas entidades. */
+export function resumProducte(p: ProducteOperacio): { producte: string; kg: number; entitats: number } {
+  return {
+    producte: p.producte.trim(),
+    kg: resumKg(p).total,
+    entitats: new Set(p.destinataris.filter((d) => d.entitat).map((d) => d.entitat)).size,
+  }
+}
+
+/** La clave de `producte_repetit`: producto, variedad (sin mayúsculas ni espacios) y modalidad. */
+function clauProducte(p: ProducteOperacio, modalitat: Modalitat | ''): string {
+  return `${p.producte.trim()}|${p.varietat.trim().toLowerCase()}|${modalitat}`
+}
+
+/**
+ * Qué impide registrar una operación de varios productos: lo COMÚN (`general`, se enseña aparte)
+ * y lo de CADA producto (`perLinia`, en su tarjeta), como claves i18n. Las mismas reglas que
+ * `errorOperacio`, más `producte_repetit` (el mismo producto y variedad dos veces: sus entidades
+ * van en una sola tarjeta; se marca la segunda).
+ */
+export function errorsOperacioMultiple(
+  comuns: ComunsOperacio, productes: readonly ProducteOperacio[], avui: string, araHora?: string,
+): { general: string | null; perLinia: (string | null)[] } {
+  const general = !comuns.productor
+    ? 'opr.err_productor'
+    : productes.length > MAX_PRODUCTES
+      ? 'opm.err_massa_productes'
+      : errorDataModalitat(comuns, avui, araHora) ?? errorObservacions(comuns)
+  const vistes = new Set<string>()
+  const perLinia = productes.map((p) => {
+    if (!p.producte.trim()) return 'opr.err_producte'
+    const clau = clauProducte(p, comuns.modalitat)
+    if (vistes.has(clau)) return 'opm.err_producte_repetit'
+    vistes.add(clau)
+    return errorProducteBase(p) ?? errorRepartiment(p, comuns.modalitat)
+  })
+  return { general, perLinia }
+}
+
+/** Una línea de `p_linies` tal como la construye la interfaz (la RPC admite más claves). */
+export interface LiniaOperacioMultiple {
+  producto: string
+  kg: number
+  destinataris: DestinatariOperacio[]
+  destins: DestiOperacio[]
+  variedad?: string
+  texto_oferta?: string
+}
+
+/** Los argumentos de `registrar_operacio_realitzada_multiple()`, con nombre (los de la RPC). */
+export interface ArgsOperacioMultiple {
+  p_productor: string
+  p_data: string
+  p_linies: LiniaOperacioMultiple[]
+  p_modalitat: Modalitat
+  p_ubicacion: string | null
+  p_hora: string | null
+  p_espigolada: boolean
+  p_subcausa: string | null
+  p_observacions: string | null
+  p_retorn_envasos?: boolean
+  p_envasos_propietari?: EnvasosPropietari
+}
+
+/**
+ * Los argumentos de la RPC de varios productos a partir de un formulario VÁLIDO: lo común sale de
+ * `argumentsOperacio` (mismas conversiones) y cada línea, de lo suyo. `textos[i]` es el texto de
+ * la oferta de la línea i (el mismo compositor que el alta), o `null`.
+ */
+export function argumentsOperacioMultiple(
+  comuns: ComunsOperacio, productes: readonly ProducteOperacio[], textos: readonly (string | null)[] = [],
+): ArgsOperacioMultiple {
+  const linies = productes.map((p, i) => argumentsOperacio(formDeLinia(comuns, p), textos[i] ?? null))
+  const a = argumentsOperacio(formDeLinia(comuns, productes[0] ?? producteBuit()))
+  return {
+    p_productor: a.p_productor,
+    p_data: a.p_data,
+    p_linies: linies.map((l) => ({
+      producto: l.p_producto,
+      kg: l.p_kg,
+      destinataris: l.p_destinataris,
+      destins: l.p_destins,
+      ...(l.p_variedad ? { variedad: l.p_variedad } : {}),
+      ...(l.p_texto_oferta ? { texto_oferta: l.p_texto_oferta } : {}),
+    })),
+    p_modalitat: a.p_modalitat,
+    p_ubicacion: a.p_ubicacion,
+    p_hora: a.p_hora,
+    p_espigolada: a.p_espigolada,
+    p_subcausa: a.p_subcausa,
+    p_observacions: a.p_observacions,
+    ...(a.p_retorn_envasos !== undefined ? { p_retorn_envasos: a.p_retorn_envasos } : {}),
+    ...(a.p_envasos_propietari ? { p_envasos_propietari: a.p_envasos_propietari } : {}),
+  }
+}
+
+/** Lo que devuelve `registrar_operacio_realitzada_multiple()`. */
+export interface RespostaOperacioMultiple {
+  disponibilitat_id: string
+  /** `D-AAMMDD-XXX-N`, con la fecha de la operación. */
+  codi: string
+  productor_id: string
+  data: string
+  data_hora: string
+  n_linies: number
+  kg_total: number
+  /** Cada línea = la respuesta de la de un producto + su posición (1-based) y su producto. */
+  linies: (ResultatOperacioRealitzada & { linia: number; producto: string })[]
+}
+
+/**
+ * La línea (1-based) de un error de la RPC de varios productos (`error.details` = JSON
+ * `{"linia": n, "producto": "…"}`), o `null` si es de lo común.
+ */
+export function liniaDelError(details: string | null | undefined, nLinies: number): number | null {
+  const n = llegeixDetall(details)?.linia ?? null
+  return n != null && n >= 1 && n <= nLinies ? n : null
+}
+
+/**
+ * Los códigos PROPIOS de la RPC de varios productos, con su clave. Los demás (los de la de un
+ * producto) los traduce `textError()` (`CODIS_OPERACIO`). Ninguno contiene a otro.
+ */
+export const ERRORS_OPERACIO_MULTIPLE: readonly [string, string][] = [
+  ['linies_invalides', 'opm.err_linies'],
+  ['linia_invalida', 'opm.err_linia_invalida'],
+  ['producte_repetit', 'opm.err_producte_repetit'],
+  ['disponibilitat_ocupada', 'opm.err_disponibilitat'],
+]
+
+export function clauErrorOperacioMultiple(missatge: string | null | undefined): string | null {
+  const m = missatge ?? ''
+  for (const [c, clau] of ERRORS_OPERACIO_MULTIPLE) if (m.includes(c)) return clau
+  return null
+}

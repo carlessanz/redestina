@@ -15,10 +15,18 @@
 //    lugares y subcausas, las entidades con su compatibilidad (`useEntitatsAssignables`) y el
 //    catálogo de destinos de `DestiFinal`. Lo que la base rechazaría lo anticipa
 //    `errorOperacio()` (`lib/operacioRealitzada.ts`, puro y con pruebas).
+//
+// VARIOS PRODUCTOS (feedback Dani & Sebas 3.6, fase 6 de diciembre): lo común (productora, fecha,
+// hora, lugar, tipo, modalidad, causa, envases y observaciones) se rellena una vez y cada producto
+// es una tarjeta (`TargetaProducteOperacio`) con sus kg, sus entidades y sus destinos, que se
+// pliega con un resumen. Con UN producto se llama a la RPC de siempre, sin cambios; con dos o más,
+// a `registrar_operacio_realitzada_multiple()` (20270626100000), que las registra todas o ninguna
+// y las agrupa en una disponibilitat `D-…`. Un error de la base con `detail.linia` se pinta en la
+// tarjeta de ese producto; los de lo común, en el pie.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { Loader2, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useT } from '../../lib/i18n'
 import { avuiMadrid, nombre } from '../../lib/format'
@@ -29,21 +37,26 @@ import { catalegDelDescriptor, opcionsSubcausa } from '../../lib/causes'
 import { opcioFitxa } from '../../lib/opcionsSelector'
 import { comprovaConvenis } from '../../lib/aprovarResposta'
 import {
-  FILA_DESTI_BUIDA, FILA_DESTINATARI_BUIDA, MAX_OBSERVACIONS, argumentsOperacio, entitatAdmet,
-  errorOperacio, formInicial, horaMadrid, limitsData, propietariOperacio, resumKg, textOfertaOperacio,
+  MAX_OBSERVACIONS, MAX_PRODUCTES, argumentsOperacio, argumentsOperacioMultiple, clauErrorOperacioMultiple,
+  entitatAdmet, errorOperacio, errorsOperacioMultiple, formDeLinia, formInicial, horaMadrid, limitsData,
+  producteBuit, producteSeguent, propietariOperacio, resumKg, resumProducte, separaForm, textOfertaOperacio,
 } from '../../lib/operacioRealitzada'
-import type { FilaDestiOperacio, FilaDestinatari, FormOperacio } from '../../lib/operacioRealitzada'
-import { registraOperacioRealitzada } from '../../lib/operacioRealitzadaApi'
+import type {
+  ComunsOperacio, ContextTextOperacio, ProducteOperacio, RespostaOperacioMultiple,
+} from '../../lib/operacioRealitzada'
+import { registraOperacioRealitzada, registraOperacioRealitzadaMultiple } from '../../lib/operacioRealitzadaApi'
 import { useProductorsActius } from '../../hooks/useProductorsActius'
 import { useEntitatsAssignables } from '../../hooks/useEntitatsAssignables'
+import type { EntitatTria } from '../../hooks/useEntitatsAssignables'
 import type { Modalitat, ResultatOperacioRealitzada } from '../../types'
 import { cn } from '../../lib/utils'
 import CercadorOpcions from '../CercadorOpcions'
-import type { OpcioCercador } from '../CercadorOpcions'
-import SelectorEntitat from '../SelectorEntitat'
 import SelectorModalitat from '../SelectorModalitat'
 import Desplegable from '../Desplegable'
 import TriaSiNo from '../TriaSiNo'
+import TargetaProducteOperacio, {
+  ETIQUETA, OPCIONAL, colorQueden, textQueden,
+} from './TargetaProducteOperacio'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -56,104 +69,51 @@ interface Props {
   obert: boolean
   onTancar: () => void
   /** Tras registrar: quien monta el diálogo decide si relee algo. El diálogo ya se ha cerrado. */
-  onFet?: (r: ResultatOperacioRealitzada) => void
+  onFet?: (r: ResultatOperacioRealitzada | RespostaOperacioMultiple) => void
 }
 
-/** La etiqueta de un campo (DESIGN.md «Formulario»), y «(opcional)» al lado, en gris. */
-const ETIQUETA = 'mb-1.5 block leading-snug'
-const OPCIONAL = 'ml-1 font-normal text-muted-foreground'
+type Traductor = (clau: string, params?: Record<string, string | number>) => string
+
 const MODALITATS: readonly Modalitat[] = ['donacio', 'venda', 'maquila']
 /** Un solo aviso de error a la vez: el siguiente intento sustituye al anterior. */
 const TOAST_ERROR = 'operacio-realitzada-error'
+
+/** Un producto en pantalla: su clave estable (para React), si está plegado y lo tecleado. */
+interface Targeta {
+  clau: number
+  plegat: boolean
+  p: ProducteOperacio
+}
+
+/** Un error de la base: de lo común (`linia = null`) o de un producto (1-based). */
+interface ErrorServidor {
+  linia: number | null
+  msg: string
+}
+
+function comunsInicials(): ComunsOperacio {
+  return separaForm(formInicial(avuiMadrid())).comuns
+}
 
 /** Un título de bloque del formulario. */
 function TitolBloc({ children }: { children: string }) {
   return <h3 className="text-base font-semibold">{children}</h3>
 }
 
-/** Una fila de entidad destinataria: entidad, kg, precio (venta) y cajas. */
-function FilaEntitat({
-  i, fila, opcions, venda, onCanvia, onTreu,
-}: {
-  i: number
-  fila: FilaDestinatari
-  opcions: readonly OpcioCercador[]
-  venda: boolean
-  onCanvia: (camp: keyof FilaDestinatari, v: string) => void
-  onTreu: () => void
-}) {
-  const { t } = useT()
-  return (
-    <div data-testid="opr-destinatari"
-      className={cn('grid grid-cols-1 gap-2 rounded-md border p-3 sm:items-end',
-        venda ? 'sm:grid-cols-[3fr_1fr_1fr_1fr_auto]' : 'sm:grid-cols-[3fr_1fr_1fr_auto]')}>
-      <div className="min-w-0">
-        <Label htmlFor={`opr-ent-${i}`} className={ETIQUETA}>{t('opr.f_entitat')}</Label>
-        {/* Sin el municipio debajo: descuadraba la fila (el buscador ya lo enseña al elegir). */}
-        <SelectorEntitat id={`opr-ent-${i}`} valor={fila.entitat} opcions={opcions} detallSota={false}
-          placeholder={t('sel.entitat')} onChange={(v) => onCanvia('entitat', v)} />
-      </div>
-      <div>
-        <Label htmlFor={`opr-ent-kg-${i}`} className={ETIQUETA}>{t('desti.f_kg')}</Label>
-        <Input id={`opr-ent-kg-${i}`} inputMode="decimal" value={fila.kg} className="h-11 md:h-8"
-          onChange={(e) => onCanvia('kg', e.target.value)} />
-      </div>
-      {venda && (
-        <div>
-          <Label htmlFor={`opr-ent-preu-${i}`} className={ETIQUETA}>{t('asg.preu_acordat')}</Label>
-          <Input id={`opr-ent-preu-${i}`} inputMode="decimal" value={fila.preu} className="h-11 md:h-8"
-            onChange={(e) => onCanvia('preu', e.target.value)} />
-        </div>
-      )}
-      <div>
-        <Label htmlFor={`opr-ent-caixes-${i}`} className={ETIQUETA}>{t('canalz.interes_caixes')}</Label>
-        <Input id={`opr-ent-caixes-${i}`} inputMode="numeric" value={fila.caixes} className="h-11 md:h-8"
-          onChange={(e) => onCanvia('caixes', e.target.value)} />
-      </div>
-      <Button variant="ghost" size="icon" type="button" className="size-11 justify-self-end md:size-8"
-        aria-label={t('opr.treu_entitat')} onClick={onTreu}>
-        <Trash2 className="size-4" />
-      </Button>
-    </div>
-  )
-}
-
-/** Una fila de destino final del sobrante: destino, kg y a quién. */
-function FilaDesti({
-  i, fila, cataleg, onCanvia, onTreu,
-}: {
-  i: number
-  fila: FilaDestiOperacio
-  cataleg: readonly DestiCataleg[]
-  onCanvia: (camp: keyof FilaDestiOperacio, v: string) => void
-  onTreu: () => void
-}) {
-  const { t, lang } = useT()
-  return (
-    <div data-testid="opr-desti"
-      className="grid grid-cols-1 gap-2 rounded-md border p-3 sm:grid-cols-[2fr_1fr_2fr_auto] sm:items-end">
-      <div className="min-w-0">
-        <Label htmlFor={`opr-desti-${i}`} className={ETIQUETA}>{t('desti.f_desti')}</Label>
-        <Desplegable id={`opr-desti-${i}`} value={fila.desti} buit={t('desti.tria')}
-          opcions={cataleg.map((c) => ({ valor: c.codi, text: lang === 'es' ? c.nom_es : c.nom_ca }))}
-          onChange={(v) => onCanvia('desti', v)} />
-      </div>
-      <div>
-        <Label htmlFor={`opr-desti-kg-${i}`} className={ETIQUETA}>{t('desti.f_kg')}</Label>
-        <Input id={`opr-desti-kg-${i}`} inputMode="decimal" value={fila.kg} className="h-11 md:h-8"
-          onChange={(e) => onCanvia('kg', e.target.value)} />
-      </div>
-      <div className="min-w-0">
-        <Label htmlFor={`opr-desti-rec-${i}`} className={ETIQUETA}>{t('desti.f_receptor')}</Label>
-        <Input id={`opr-desti-rec-${i}`} value={fila.receptor} maxLength={200} className="h-11 md:h-8"
-          placeholder={t('desti.f_receptor_ph')} onChange={(e) => onCanvia('receptor', e.target.value)} />
-      </div>
-      <Button variant="ghost" size="icon" type="button" className="size-11 justify-self-end md:size-8"
-        aria-label={t('desti.treu')} onClick={onTreu}>
-        <Trash2 className="size-4" />
-      </Button>
-    </div>
-  )
+/**
+ * `sense_conveni`: a QUIÉN le falta (el genérico no dice de qué parte). Mira las entidades que se
+ * le pasan (las del producto que falló o, si no se sabe, todas). `null` = no se pudo concretar.
+ */
+async function textSenseConveni(
+  t: Traductor, modalitat: Modalitat, productor: string, ids: readonly string[], entitats: readonly EntitatTria[],
+): Promise<string | null> {
+  const parts: string[] = []
+  for (const id of [...new Set(ids)]) {
+    const falta = await comprovaConvenis({ modalitat, productor_id: productor }, id, t)
+    const nom = entitats.find((e) => e.id === id)?.nombre
+    if (falta && !parts.includes(falta)) parts.push(nom && falta.includes(t('od.conv_entity')) ? `${falta} (${nom})` : falta)
+  }
+  return parts.length ? t('od.conv_missing', { parts: parts.join(' · ') }) : null
 }
 
 export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Props) {
@@ -161,7 +121,10 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
   const navega = useNavigate()
   const avui = avuiMadrid()
   const limits = limitsData(avui)
-  const [form, setForm] = useState<FormOperacio>(() => formInicial(avui))
+  const [comuns, setComuns] = useState<ComunsOperacio>(comunsInicials)
+  const [targetes, setTargetes] = useState<Targeta[]>(() => [{ clau: 0, plegat: false, p: producteBuit() }])
+  const seguentClau = useRef(1)
+  const cos = useRef<HTMLDivElement>(null)
   const { productors, carregant } = useProductorsActius(obert)
   const { entitats, matriu, reglaNat } = useEntitatsAssignables(obert)
   /** El descriptor de la productora elegida: productos, lugares y subcausas. */
@@ -171,12 +134,14 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
   /** Tras el primer intento se enseña qué falta (antes, el formulario no riñe a medio rellenar). */
   const [intentat, setIntentat] = useState(false)
   const [enviant, setEnviant] = useState(false)
-  const [errorServidor, setErrorServidor] = useState<string | null>(null)
+  const [errorServidor, setErrorServidor] = useState<ErrorServidor | null>(null)
 
   // Al cerrar, todo de cero: el siguiente registro no hereda nada del anterior.
   useEffect(() => {
     if (obert) return
-    setForm(formInicial(avuiMadrid()))
+    setComuns(comunsInicials())
+    setTargetes([{ clau: 0, plegat: false, p: producteBuit() }])
+    seguentClau.current = 1
     setCat(null)
     setIntentat(false)
     setErrorServidor(null)
@@ -191,10 +156,10 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
 
   // El descriptor de la productora: el mismo que el alta (`crear-oferta/campos`).
   useEffect(() => {
-    if (!obert || !form.productor) { setCat(null); return }
+    if (!obert || !comuns.productor) { setCat(null); return }
     let viu = true
     setCarregantCat(true)
-    void carregaCamps(form.productor).then((r) => {
+    void carregaCamps(comuns.productor).then((r) => {
       if (!viu) return
       setCarregantCat(false)
       if (!r.ok || !r.data) { setCat(null); toast.error(textError(t, r.error)); return }
@@ -203,10 +168,10 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
       // El lugar: el principal (o el que propone la Operativa); si no hay, el que diga la base.
       const principal = c.ubicaciones.find((u) => u.es_principal)?.id
         ?? r.data.predeterminats?.ubicacio ?? c.ubicaciones[0]?.id ?? ''
-      setForm((f) => ({ ...f, ubicacio: c.ubicaciones.some((u) => u.id === f.ubicacio) ? f.ubicacio : principal }))
+      setComuns((f) => ({ ...f, ubicacio: c.ubicaciones.some((u) => u.id === f.ubicacio) ? f.ubicacio : principal }))
     })
     return () => { viu = false }
-  }, [obert, form.productor, t])
+  }, [obert, comuns.productor, t])
 
   const opcionsProductor = useMemo(
     () => productors.map((p) => ({ valor: p.id, text: p.nom, detall: p.poblacio ?? undefined })),
@@ -229,81 +194,108 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
   // Solo las entidades que pueden recibir la modalidad elegida (tipo y P8): las demás, la base las
   // rechazaría.
   const opcionsEntitat = useMemo(() => {
-    const m = form.modalitat
+    const m = comuns.modalitat
     return entitats
       .filter((e) => !m || entitatAdmet(e, m, matriu, reglaNat))
       .map((e) => opcioFitxa({ id: e.id, nom: e.nombre, poblacio: e.poblacion, nif: e.nif, rao: e.razon_social }))
-  }, [entitats, form.modalitat, matriu, reglaNat])
+  }, [entitats, comuns.modalitat, matriu, reglaNat])
 
-  const resum = resumKg(form)
-  const error = errorOperacio(form, avui, horaMadrid())
-  const venda = form.modalitat === 'venda'
-  const espigolada = form.tipus === 'espigolada'
+  const productes = targetes.map((x) => x.p)
+  const multi = targetes.length > 1
+  // Con un producto, la validación de siempre; con varios, lo común aparte y cada producto el suyo.
+  const errorUnic = multi ? null : errorOperacio(formDeLinia(comuns, productes[0]), avui, horaMadrid())
+  const errorsMulti = multi ? errorsOperacioMultiple(comuns, productes, avui, horaMadrid()) : null
+  const venda = comuns.modalitat === 'venda'
+  const espigolada = comuns.tipus === 'espigolada'
 
-  const set = <K extends keyof FormOperacio>(camp: K, v: FormOperacio[K]) => {
+  const set = <K extends keyof ComunsOperacio>(camp: K, v: ComunsOperacio[K]) => {
     setErrorServidor(null)
-    setForm((f) => ({ ...f, [camp]: v }))
+    setComuns((f) => ({ ...f, [camp]: v }))
   }
   function canviaProductor(id: string) {
     setErrorServidor(null)
-    // Otra productora: otros lugares; el producto y la causa del catálogo siguen valiendo.
-    setForm((f) => ({ ...f, productor: id, ubicacio: '' }))
+    // Otra productora: otros lugares; los productos del catálogo siguen valiendo.
+    setComuns((f) => ({ ...f, productor: id, ubicacio: '' }))
   }
   function canviaModalitat(m: Modalitat | '') {
     setErrorServidor(null)
-    setForm((f) => ({
-      ...f,
-      modalitat: m,
-      // Una entidad que no puede recibir la nueva modalidad se vacía (la base la rechazaría).
-      destinataris: f.destinataris.map((d) => {
-        const e = entitats.find((x) => x.id === d.entitat)
-        return e && m && !entitatAdmet(e, m, matriu, reglaNat) ? { ...d, entitat: '' } : d
-      }),
-    }))
+    setComuns((f) => ({ ...f, modalitat: m }))
+    // Una entidad que no puede recibir la nueva modalidad se vacía, en todos los productos (la
+    // base la rechazaría).
+    setTargetes((ts) => ts.map((x) => ({
+      ...x,
+      p: {
+        ...x.p,
+        destinataris: x.p.destinataris.map((d) => {
+          const e = entitats.find((y) => y.id === d.entitat)
+          return e && m && !entitatAdmet(e, m, matriu, reglaNat) ? { ...d, entitat: '' } : d
+        }),
+      },
+    })))
   }
   function canviaTipus(v: string) {
     // La espigolada solo es donación (`espigolada_nomes_donacio`).
     if (v === 'espigolada') canviaModalitat('donacio')
     set('tipus', v === 'espigolada' ? 'espigolada' : 'excedent')
   }
-  const canviaDestinatari = (i: number, camp: keyof FilaDestinatari, v: string) => {
+  function canviaProducte(clau: number, fn: (p: ProducteOperacio) => ProducteOperacio) {
     setErrorServidor(null)
-    setForm((f) => ({ ...f, destinataris: f.destinataris.map((d, j) => (j === i ? { ...d, [camp]: v } : d)) }))
+    setTargetes((ts) => ts.map((x) => (x.clau === clau ? { ...x, p: fn(x.p) } : x)))
   }
-  const canviaDesti = (i: number, camp: keyof FilaDestiOperacio, v: string) => {
+  function afegeixProducte() {
     setErrorServidor(null)
-    setForm((f) => ({ ...f, destins: f.destins.map((d, j) => (j === i ? { ...d, [camp]: v } : d)) }))
+    const clau = seguentClau.current++
+    // Los de antes se pliegan (enseñan su resumen) y el nuevo hereda sus entidades, sin kg.
+    setTargetes((ts) => [
+      ...ts.map((x) => ({ ...x, plegat: true })),
+      { clau, plegat: false, p: producteSeguent(ts[ts.length - 1]?.p) },
+    ])
+  }
+  function treuProducte(clau: number) {
+    setErrorServidor(null)
+    setTargetes((ts) => {
+      const r = ts.filter((x) => x.clau !== clau)
+      // Con uno solo vuelve a ser el formulario de siempre: desplegado.
+      return r.length === 1 ? [{ ...r[0], plegat: false }] : r
+    })
+  }
+  /** Despliega los productos con error (1-based) y lleva la vista al primero. */
+  function mostraLinies(linies: readonly number[]) {
+    if (linies.length === 0) return
+    setTargetes((ts) => ts.map((x, i) => (linies.includes(i + 1) ? { ...x, plegat: false } : x)))
+    window.setTimeout(() => {
+      cos.current?.querySelector(`[data-linia="${linies[0]}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    }, 0)
   }
 
-  async function registra() {
-    setIntentat(true)
-    const err = errorOperacio(form, avuiMadrid(), horaMadrid())
-    if (err) { toast.error(t(err), { id: TOAST_ERROR }); return }
-    const prod = productors.find((p) => p.id === form.productor)
-    const lloc = cat?.ubicaciones.find((u) => u.id === form.ubicacio)
-    // El texto de «Comparteix»: el mismo compositor que el alta (`_shared/textOferta.ts`).
-    const text = textOfertaOperacio(form, {
+  /** Lo que el texto de la oferta necesita y el formulario no tiene. */
+  function contextText(): ContextTextOperacio {
+    const prod = productors.find((p) => p.id === comuns.productor)
+    const lloc = cat?.ubicaciones.find((u) => u.id === comuns.ubicacio)
+    return {
       productor: prod?.nom ?? '',
       municipi: lloc?.municipio ?? prod?.poblacio ?? '',
       mapsLloc: lloc?.gmaps_url ?? null,
       cataleg: catalegCauses,
-    })
+    }
+  }
+
+  async function registraUnic() {
+    const form = formDeLinia(comuns, productes[0])
+    const err = errorOperacio(form, avuiMadrid(), horaMadrid())
+    if (err) { toast.error(t(err), { id: TOAST_ERROR }); return }
+    // El texto de «Comparteix»: el mismo compositor que el alta (`_shared/textOferta.ts`).
+    const text = textOfertaOperacio(form, contextText())
     setEnviant(true)
     const r = await registraOperacioRealitzada(argumentsOperacio(form, text))
     if (!r.ok) {
       let msg = textError(t, r)
-      // A quién le falta el convenio: el genérico no dice de qué parte.
       if (r.missatge.includes('sense_conveni') && form.modalitat) {
-        const parts: string[] = []
-        for (const d of form.destinataris.filter((x) => x.entitat)) {
-          const falta = await comprovaConvenis({ modalitat: form.modalitat, productor_id: form.productor }, d.entitat, t)
-          const nom = entitats.find((e) => e.id === d.entitat)?.nombre
-          if (falta && !parts.includes(falta)) parts.push(nom && falta.includes(t('od.conv_entity')) ? `${falta} (${nom})` : falta)
-        }
-        if (parts.length) msg = t('od.conv_missing', { parts: parts.join(' · ') })
+        const ids = form.destinataris.filter((x) => x.entitat).map((x) => x.entitat)
+        msg = (await textSenseConveni(t, form.modalitat, form.productor, ids, entitats)) ?? msg
       }
       setEnviant(false)
-      setErrorServidor(msg)
+      setErrorServidor({ linia: null, msg })
       toast.error(msg, { id: TOAST_ERROR })
       return
     }
@@ -318,11 +310,77 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
     onFet?.(r.data)
   }
 
-  const textQueden = resum.queden > 0
-    ? t('opr.queden', { kg: nombre(resum.queden, 2) })
-    : resum.queden < 0
-      ? t('opr.sobren', { kg: nombre(-resum.queden, 2) })
-      : t('opr.quadra')
+  async function registraMultiple() {
+    const { general, perLinia } = errorsOperacioMultiple(comuns, productes, avuiMadrid(), horaMadrid())
+    const ambError = perLinia.flatMap((e, i) => (e ? [i + 1] : []))
+    if (general || ambError.length) {
+      toast.error(general ? t(general) : textRevisa(ambError[0]), { id: TOAST_ERROR })
+      mostraLinies(ambError)
+      return
+    }
+    const ctx = contextText()
+    const textos = productes.map((p) => textOfertaOperacio(formDeLinia(comuns, p), ctx))
+    setEnviant(true)
+    const r = await registraOperacioRealitzadaMultiple(argumentsOperacioMultiple(comuns, productes, textos))
+    if (!r.ok) {
+      const clau = clauErrorOperacioMultiple(r.missatge)
+      let msg = clau ? t(clau) : textError(t, r)
+      if (r.missatge.includes('sense_conveni') && comuns.modalitat) {
+        const de = r.linia ? [productes[r.linia - 1]] : productes
+        const ids = de.flatMap((p) => p.destinataris.filter((x) => x.entitat).map((x) => x.entitat))
+        msg = (await textSenseConveni(t, comuns.modalitat, comuns.productor, ids, entitats)) ?? msg
+      }
+      setEnviant(false)
+      setErrorServidor({ linia: r.linia, msg })
+      toast.error(r.linia ? `${t('opm.producte_num', { num: r.linia })}: ${msg}` : msg, { id: TOAST_ERROR })
+      if (r.linia) mostraLinies([r.linia])
+      return
+    }
+    setEnviant(false)
+    const primera = r.data.linies[0]?.excedente_id
+    toast.dismiss(TOAST_ERROR)
+    toast.success(t('opm.ok', { codi: r.data.codi, n: r.data.n_linies }), {
+      duration: 10_000,
+      action: primera ? { label: t('opr.obre'), onClick: () => navega(`/equip/ofertes/${primera}`) } : undefined,
+    })
+    onTancar()
+    onFet?.(r.data)
+  }
+
+  async function registra() {
+    setIntentat(true)
+    if (multi) await registraMultiple()
+    else await registraUnic()
+  }
+
+  /** «Revisa el producte 2 (Porro).» */
+  function textRevisa(linia: number): string {
+    const nom = resumProducte(productes[linia - 1] ?? producteBuit()).producte
+    return nom ? t('opm.revisa', { num: linia, producte: nom }) : t('opm.revisa_sense_nom', { num: linia })
+  }
+
+  /** El error de un producto (ya traducido): el de la base para esa línea o, tras intentarlo, el del cliente. */
+  function errorDeLinia(idx: number): string | null {
+    if (!multi) return null
+    if (errorServidor?.linia === idx + 1) return errorServidor.msg
+    const e = intentat ? errorsMulti?.perLinia[idx] : null
+    return e ? t(e) : null
+  }
+
+  // El pie: con un producto, lo de siempre; con varios, lo común o a qué producto ir.
+  let errorPeu: string | null = null
+  if (errorServidor && errorServidor.linia == null) errorPeu = errorServidor.msg
+  else if (!multi && intentat && errorUnic) errorPeu = t(errorUnic)
+  else if (multi && errorServidor?.linia) errorPeu = textRevisa(errorServidor.linia)
+  else if (multi && intentat && errorsMulti) {
+    const primera = errorsMulti.perLinia.findIndex((e) => e)
+    if (errorsMulti.general) errorPeu = t(errorsMulti.general)
+    else if (primera >= 0) errorPeu = textRevisa(primera + 1)
+  }
+
+  const resumUnic = resumKg(productes[0])
+  const kgTotal = productes.reduce((a, p) => a + resumKg(p).total, 0)
+  const totsQuadren = productes.every((p) => resumKg(p).queden === 0)
 
   return (
     <Dialog open={obert} onOpenChange={(v) => { if (!v && !enviant) onTancar() }}>
@@ -339,47 +397,26 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
           <DialogDescription className="max-sm:sr-only">{t('opr.hint')}</DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-6 overflow-x-hidden overflow-y-auto pr-1">
-          {/* 1. Quién y qué */}
+        <div ref={cos} className="min-h-0 flex-1 space-y-6 overflow-x-hidden overflow-y-auto pr-1">
+          {/* 1. Quién y dónde (común a todos los productos) */}
           <section className="space-y-3">
             <TitolBloc>{t('opr.s_qui')}</TitolBloc>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="min-w-0">
                 <Label htmlFor="opr-productor" className={ETIQUETA}>{t('canalz.c_productor')}</Label>
                 <CercadorOpcions id="opr-productor" name="productor" opcions={opcionsProductor}
-                  valor={form.productor || null} onChange={canviaProductor}
+                  valor={comuns.productor || null} onChange={canviaProductor}
                   placeholder={t('canalz.nova_cerca')} disabled={carregant}
-                  invalid={intentat && !form.productor} />
-              </div>
-              <div className="min-w-0">
-                <Label htmlFor="opr-producte" className={ETIQUETA}>{t('opr.f_producte')}</Label>
-                <CercadorOpcions id="opr-producte" name="producte" opcions={opcionsProducte}
-                  valor={form.producte || null} onChange={(v) => set('producte', v)}
-                  placeholder={t(form.productor ? 'opr.f_producte_ph' : 'opr.tria_productor')}
-                  disabled={!cat} invalid={intentat && !!form.productor && !form.producte} />
-              </div>
-              <div className="min-w-0">
-                <Label htmlFor="opr-varietat" className={ETIQUETA}>
-                  {t('opr.f_varietat')}<span className={OPCIONAL}>{t('po.optional')}</span>
-                </Label>
-                <Input id="opr-varietat" value={form.varietat} maxLength={120} className="h-11 md:h-8"
-                  onChange={(e) => set('varietat', e.target.value)} />
+                  invalid={intentat && !comuns.productor} />
               </div>
               <div className="min-w-0">
                 <Label htmlFor="opr-lloc" className={ETIQUETA}>{t('opr.f_lloc')}</Label>
                 {cat && opcionsLloc.length === 0
                   ? <p className="text-sm text-muted-foreground">{t('opr.lloc_cap')}</p>
                   : (
-                    <Desplegable id="opr-lloc" value={form.ubicacio} opcions={opcionsLloc}
+                    <Desplegable id="opr-lloc" value={comuns.ubicacio} opcions={opcionsLloc}
                       placeholder={t('desti.tria')} disabled={!cat} onChange={(v) => set('ubicacio', v)} />
                   )}
-              </div>
-              <div className="min-w-0 sm:col-span-2">
-                <Label htmlFor="opr-subcausa" className={ETIQUETA}>
-                  {t('opr.f_subcausa')}<span className={OPCIONAL}>{t('po.optional')}</span>
-                </Label>
-                <Desplegable id="opr-subcausa" value={form.subcausa} opcions={opcionsCausa}
-                  buit={t('c.none')} disabled={!cat} onChange={(v) => set('subcausa', v)} />
               </div>
             </div>
             {carregantCat && (
@@ -389,27 +426,21 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
             )}
           </section>
 
-          {/* 2. Cuándo y cuánto */}
+          {/* 2. Cuándo */}
           <section className="space-y-3">
             <TitolBloc>{t('opr.s_quan')}</TitolBloc>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <Label htmlFor="opr-kg" className={ETIQUETA}>{t('opr.f_kg')}</Label>
-                <Input id="opr-kg" inputMode="decimal" value={form.kg} className="h-11 md:h-8"
-                  aria-invalid={intentat && error === 'opr.err_kg'}
-                  onChange={(e) => set('kg', e.target.value)} />
-              </div>
-              <div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
                 <Label htmlFor="opr-data" className={ETIQUETA}>{t('opr.f_data')}</Label>
-                <Input id="opr-data" type="date" value={form.data} min={limits.min} max={limits.max}
+                <Input id="opr-data" type="date" value={comuns.data} min={limits.min} max={limits.max}
                   className="h-11 md:h-8" onChange={(e) => set('data', e.target.value)} />
                 <p className="mt-1 text-xs text-muted-foreground">{t('opr.data_hint')}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <Label htmlFor="opr-hora" className={ETIQUETA}>
                   {t('opr.f_hora')}<span className={OPCIONAL}>{t('po.optional')}</span>
                 </Label>
-                <Input id="opr-hora" type="time" value={form.hora} className="h-11 md:h-8"
+                <Input id="opr-hora" type="time" value={comuns.hora} className="h-11 md:h-8"
                   onChange={(e) => set('hora', e.target.value)} />
               </div>
             </div>
@@ -421,7 +452,7 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="min-w-0">
                 <p id="opr-tipus-l" className={cn(ETIQUETA, 'text-sm font-medium')}>{t('fl.d_tipus_operacio')}</p>
-                <TriaSiNo id="opr-tipus" aria-labelledby="opr-tipus-l" valor={form.tipus} onChange={canviaTipus}
+                <TriaSiNo id="opr-tipus" aria-labelledby="opr-tipus-l" valor={comuns.tipus} onChange={canviaTipus}
                   opcions={[
                     { valor: 'excedent', text: t('tipop.excedent') },
                     { valor: 'espigolada', text: t('tipop.espigolada') },
@@ -433,28 +464,35 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
                   ? <p className="text-sm">{t('od.mod_donacio')} <span className="text-muted-foreground">· {t('opr.espigolada_donacio')}</span></p>
                   : (
                     <SelectorModalitat id="opr-modalitat" name="modalitat" modalitats={MODALITATS}
-                      valor={form.modalitat} onCanvi={canviaModalitat} className="w-full" />
+                      valor={comuns.modalitat} onCanvi={canviaModalitat} className="w-full" />
                   )}
+              </div>
+              <div className="min-w-0 sm:col-span-2">
+                <Label htmlFor="opr-subcausa" className={ETIQUETA}>
+                  {t('opr.f_subcausa')}<span className={OPCIONAL}>{t('po.optional')}</span>
+                </Label>
+                <Desplegable id="opr-subcausa" value={comuns.subcausa} opcions={opcionsCausa}
+                  buit={t('c.none')} disabled={!cat} onChange={(v) => set('subcausa', v)} />
               </div>
               {/* Envases con retorno (fase 3 de diciembre): si se devuelven y de quién son. */}
               <div className="min-w-0" data-testid="opr-retorn-envasos">
                 <p id="opr-retorn-l" className={cn(ETIQUETA, 'text-sm font-medium')}>
                   {t('env.f_retorn')}<span className={OPCIONAL}>{t('po.optional')}</span>
                 </p>
-                <TriaSiNo id="opr-retorn" aria-labelledby="opr-retorn-l" valor={form.retornEnvasos || null}
+                <TriaSiNo id="opr-retorn" aria-labelledby="opr-retorn-l" valor={comuns.retornEnvasos || null}
                   onChange={(v) => set('retornEnvasos', v === 'si' ? 'si' : 'no')}
                   opcions={[{ valor: 'si', text: t('c.yes') }, { valor: 'no', text: t('c.no') }]} />
               </div>
-              {form.retornEnvasos === 'si' && (
+              {comuns.retornEnvasos === 'si' && (
                 <div className="min-w-0" data-testid="opr-envasos-propietari">
                   <p id="opr-propietari-l" className={cn(ETIQUETA, 'text-sm font-medium')}>{t('env.f_propietari')}</p>
-                  <TriaSiNo id="opr-propietari" aria-labelledby="opr-propietari-l" valor={propietariOperacio(form)}
+                  <TriaSiNo id="opr-propietari" aria-labelledby="opr-propietari-l" valor={propietariOperacio(comuns)}
                     onChange={(v) => set('propietariEnvasos', v === 'fundacio' ? 'fundacio' : 'ofertant')}
                     opcions={[
                       { valor: 'ofertant', text: t('env.prop_ofertant') },
                       { valor: 'fundacio', text: t('env.prop_fundacio') },
                     ]} />
-                  {!form.propietariEnvasos && (
+                  {!comuns.propietariEnvasos && (
                     <p className="mt-1 text-xs text-muted-foreground">{t('env.prop_suggerit')}</p>
                   )}
                 </div>
@@ -462,52 +500,36 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
             </div>
           </section>
 
-          {/* 4. A qué entidades fue */}
+          {/* 4. Los productos: cada uno con sus kg, sus entidades y sus destinos */}
           <section className="space-y-3">
-            <TitolBloc>{t('opr.s_destinataris')}</TitolBloc>
-            {form.modalitat && opcionsEntitat.length === 0 && entitats.length > 0 && (
+            <TitolBloc>{t(multi ? 'opm.s_productes' : 'opm.s_producte')}</TitolBloc>
+            {multi && <p className="text-sm text-muted-foreground">{t('opm.productes_hint')}</p>}
+            {comuns.modalitat && opcionsEntitat.length === 0 && entitats.length > 0 && (
               <p className="rounded-md bg-aviso-fondo p-2 text-sm text-aviso">{t('opr.sense_compat')}</p>
             )}
-            {form.destinataris.map((d, i) => (
-              <FilaEntitat key={i} i={i} fila={d} opcions={opcionsEntitat} venda={venda}
-                onCanvia={(camp, v) => canviaDestinatari(i, camp, v)}
-                onTreu={() => setForm((f) => ({
-                  ...f,
-                  destinataris: f.destinataris.length > 1
-                    ? f.destinataris.filter((_, j) => j !== i) : [{ ...FILA_DESTINATARI_BUIDA }],
-                }))} />
+            {targetes.map((x, idx) => (
+              <TargetaProducteOperacio key={x.clau} idx={idx} multi={multi} producte={x.p} plegat={multi && x.plegat}
+                onPlega={() => setTargetes((ts) => ts.map((y) => (y.clau === x.clau ? { ...y, plegat: !y.plegat } : y)))}
+                onCanvia={(fn) => canviaProducte(x.clau, fn)} onTreu={() => treuProducte(x.clau)}
+                opcionsProducte={opcionsProducte} catalegCarregat={!!cat} teProductor={!!comuns.productor}
+                opcionsEntitat={opcionsEntitat} venda={venda} destinsCat={destinsCat} intentat={intentat}
+                error={errorDeLinia(idx)}
+                kgInvalid={intentat && (multi ? errorsMulti?.perLinia[idx] : errorUnic) === 'opr.err_kg'} />
             ))}
-            <Button variant="outline" type="button" className="h-11 w-full whitespace-normal sm:w-auto md:h-8"
-              onClick={() => setForm((f) => ({ ...f, destinataris: [...f.destinataris, { ...FILA_DESTINATARI_BUIDA }] }))}>
-              <Plus className="size-4" /> {t('opr.afegeix_entitat')}
-            </Button>
+            {targetes.length < MAX_PRODUCTES && (
+              <Button variant="outline" type="button" data-testid="opm-afegeix-producte"
+                className="h-11 w-full whitespace-normal sm:w-auto md:h-8" onClick={afegeixProducte}>
+                <Plus className="size-4" /> {t('opm.afegeix_producte')}
+              </Button>
+            )}
           </section>
 
-          {/* 5. Lo que sobró: destino final */}
-          <section className="space-y-3">
-            <TitolBloc>{t('opr.s_destins')}</TitolBloc>
-            <p className="text-sm text-muted-foreground">{t('opr.destins_hint')}</p>
-            {form.destins.map((d, i) => (
-              <FilaDesti key={i} i={i} fila={d} cataleg={destinsCat}
-                onCanvia={(camp, v) => canviaDesti(i, camp, v)}
-                onTreu={() => setForm((f) => ({ ...f, destins: f.destins.filter((_, j) => j !== i) }))} />
-            ))}
-            <Button variant="outline" type="button" className="h-11 w-full whitespace-normal sm:w-auto md:h-8"
-              onClick={() => setForm((f) => ({
-                ...f,
-                // Se propone lo que queda, que es lo que suele ir a un destino.
-                destins: [...f.destins, { ...FILA_DESTI_BUIDA, kg: resum.queden > 0 ? String(resum.queden).replace('.', ',') : '' }],
-              }))}>
-              <Plus className="size-4" /> {t('opr.afegeix_desti')}
-            </Button>
-          </section>
-
-          {/* 6. Observaciones */}
+          {/* 5. Observaciones */}
           <section className="space-y-1.5">
             <Label htmlFor="opr-obs" className={ETIQUETA}>
               {t('opr.f_observacions')}<span className={OPCIONAL}>{t('po.optional')}</span>
             </Label>
-            <Textarea id="opr-obs" value={form.observacions} maxLength={MAX_OBSERVACIONS} rows={3}
+            <Textarea id="opr-obs" value={comuns.observacions} maxLength={MAX_OBSERVACIONS} rows={3}
               className="text-base md:text-sm" onChange={(e) => set('observacions', e.target.value)} />
           </section>
         </div>
@@ -515,14 +537,20 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
         {/* El contador y lo que falta, siempre a la vista. */}
         <div className="shrink-0 space-y-1 border-t pt-3">
           {/* Sin kg recogidos todavía no hay nada que contar. */}
-          {resum.total > 0 && (
-            <p data-testid="opr-queden" className={cn('text-sm font-medium',
-              resum.queden === 0 ? 'text-exito' : resum.queden < 0 ? 'text-error' : 'text-aviso')}>
-              {textQueden}
+          {!multi && resumUnic.total > 0 && (
+            <p data-testid="opr-queden" className={cn('text-sm font-medium', colorQueden(resumUnic.queden))}>
+              {textQueden(t, resumUnic.queden)}
             </p>
           )}
-          {(errorServidor || (intentat && error)) && (
-            <p role="alert" data-testid="opr-error" className="text-sm text-error">{errorServidor ?? t(error!)}</p>
+          {multi && (
+            <p data-testid="opr-queden" className={cn('text-sm font-medium', totsQuadren ? 'text-exito' : 'text-aviso')}>
+              {t('opm.total', { n: targetes.length, kg: nombre(kgTotal, 2) })}
+              {' · '}
+              {t(totsQuadren ? 'opm.total_quadra' : 'opm.total_queden')}
+            </p>
+          )}
+          {errorPeu && (
+            <p role="alert" data-testid="opr-error" className="text-sm text-error">{errorPeu}</p>
           )}
         </div>
         <DialogFooter className="shrink-0">
@@ -533,7 +561,7 @@ export default function DialegOperacioRealitzada({ obert, onTancar, onFet }: Pro
           <Button type="button" className="h-11 w-full whitespace-normal sm:w-auto md:h-8" disabled={enviant}
             data-testid="opr-registra" onClick={() => void registra()}>
             {enviant && <Loader2 className="size-4 animate-spin" />}
-            {t('opr.registra')}
+            {multi ? t('opm.registra', { n: targetes.length }) : t('opr.registra')}
           </Button>
         </DialogFooter>
       </DialogContent>

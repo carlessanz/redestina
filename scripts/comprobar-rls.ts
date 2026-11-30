@@ -1248,6 +1248,29 @@ const SORTIDES_ANALISI_EQUIP: Check[] = [
   { tabla: "sortides_facetes", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { desde: "2026-12-31", hasta: "2026-01-01" } }, descripcion: "un periode al reves es 22023 (autoritza; rang_invertit) (fase 5)" },
 ];
 
+// «Registrar operació realitzada» con VARIOS productos (20270626100000, feedback 3.6, fase 6). Lo
+// funcional —tres productos agrupados en una disponibilitat, todo o nada con `detail.linia`,
+// fechas, envases, cero avisos— no es de permisos y lo prueba `scripts/sql/prova-operacio-multiple.sql`
+// con ROLLBACK. Aquí, solo la guarda:
+//   · `registrar_operacio_realitzada_multiple` es de `pot_aprovar()` con sesión y la guarda va ANTES
+//     que nada: un externo, 42501 (también con uuid inventado o sin líneas); el equipo, 22023 sin
+//     escribir nada (`productor_inexistent` con uuid inventado; `linies_invalides` con una sola línea).
+const OPERACIO_MULTIPLE_LINIA = { producto: "Carbassa", kg: 10, destinataris: [{ entidad_id: OPERACIO_REALITZADA_UUID0, kg: 10 }] };
+const operacioMultipleArgs = (linies: unknown[]) => ({
+  p_productor: OPERACIO_REALITZADA_UUID0,
+  p_data: OPERACIO_REALITZADA_AVUI,
+  p_modalitat: "donacio",
+  p_linies: linies,
+});
+const OPERACIO_MULTIPLE_EXTERN: Check[] = [
+  { tabla: "registrar_operacio_realitzada_multiple", op: "rpc", esperado: "denegar", args: operacioMultipleArgs([OPERACIO_MULTIPLE_LINIA, { ...OPERACIO_MULTIPLE_LINIA, producto: "Porro" }]), descripcion: "NO registra cap operacio de diversos productes (es de pot_aprovar; permis abans que existencia) (fase 6, 3.6)" },
+  { tabla: "registrar_operacio_realitzada_multiple", op: "rpc", esperado: "denegar", args: operacioMultipleArgs([]), descripcion: "NO registra cap operacio de diversos productes: 42501 abans de validar les linies (fase 6, 3.6)" },
+];
+const OPERACIO_MULTIPLE_EQUIP: Check[] = [
+  { tabla: "registrar_operacio_realitzada_multiple", op: "rpc", esperado: "permitir", errorExigit: "22023", args: operacioMultipleArgs([OPERACIO_MULTIPLE_LINIA, { ...OPERACIO_MULTIPLE_LINIA, producto: "Porro" }]), descripcion: "pot registrar una operacio de diversos productes (autoritza; 22023 productor_inexistent) (fase 6, 3.6)" },
+  { tabla: "registrar_operacio_realitzada_multiple", op: "rpc", esperado: "permitir", errorExigit: "22023", args: operacioMultipleArgs([OPERACIO_MULTIPLE_LINIA]), descripcion: "una sola linia es 22023 (autoritza; linies_invalides) (fase 6, 3.6)" },
+];
+
 // La espigolada es una oferta de DONACIÓN (20270617100000–100300, procesos 3.6, 3.5 C y 3.4): el
 // módulo de jornadas y lotes se retira. `crear_espigolada` y `repartir_espigolada` pierden el
 // EXECUTE de `authenticated` (solo `service_role`, por lo heredado), así que también el equipo y el
@@ -1933,6 +1956,8 @@ const DOCUMENTAL_EXTERN: Check[] = [
   ...ESPIGOLADES_EXTERN,
   // «Entrades i sortides» analizable (20270625100000, fase 5): ver `SORTIDES_ANALISI_EXTERN`.
   ...SORTIDES_ANALISI_EXTERN,
+  // «Registrar operació realitzada» de varios productos (20270626100000, 3.6): ver `OPERACIO_MULTIPLE_EXTERN`.
+  ...OPERACIO_MULTIPLE_EXTERN,
 ];
 
 // Lo que CADA rol debe poder hacer. Es la especificación ejecutable de AGENTS.md §4:
@@ -2224,6 +2249,8 @@ const MATRIZ: Record<Cuenta["rol"], Check[]> = {
     ...ESPIGOLADES_EQUIP,
     // «Entrades i sortides» analizable (20270625100000, fase 5): de todo el equipo (`es_intern`).
     ...SORTIDES_ANALISI_EQUIP,
+    // «Registrar operació realitzada» de varios productos (20270626100000, 3.6): `pot_aprovar()`.
+    ...OPERACIO_MULTIPLE_EQUIP,
     {
       tabla: "costes_producto",
       op: "leer",
@@ -2920,6 +2947,8 @@ const MATRIZ: Record<Cuenta["rol"], Check[]> = {
     ...ESPIGOLADES_EQUIP,
     // «Entrades i sortides» analizable (20270625100000, fase 5): de todo el equipo (`es_intern`).
     ...SORTIDES_ANALISI_EQUIP,
+    // «Registrar operació realitzada» de varios productos (20270626100000, 3.6): `pot_aprovar()`.
+    ...OPERACIO_MULTIPLE_EQUIP,
     // --- La via assistida (20270328100200 / 20270328100300 / 20270328100400) ---
     // ⚠️ Los tres «permitir» se llaman con un uuid INEXISTENTE a propósito, igual que los
     //    del ciclo de cierre: lo que se afirma es que la guarda de ROL deja pasar, no que

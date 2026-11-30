@@ -2248,3 +2248,12 @@ imputan, la entidad social que acompaña y los participantes. Lo nuevo **cuelga 
 **Prueba**: `scripts/sql/prova-espigolades.sql` (96 ok). Fixture `prepararEspigolades()` en
 `scripts/crear-datos-documentales-prueba.ts`: proyecto `TEST-ESPIGOLADES` sobre la primera espigolada viva de TEST-PROD-1,
 acompañada por TEST-ENT-SOCIAL.
+
+## Operación realizada de varios productos (feedback Dani & Sebas 3.6, 30-11-2026, `20270626100000`)
+
+Sin tablas ni columnas nuevas. `registrar_operacio_realitzada_multiple()` (RPC en `context/04bis`) llama a
+`registrar_operacio_realitzada()` una vez por línea en la misma transacción y agrupa las N ofertas resultantes en una
+**`disponibilitats`** (`D-AAMMDD-XXX-N`, `excedentes.disponibilitat_id`), como el alta multiproducto, para que se vean como
+grupo («Multiproducte · N»). No crea `sollicituds_recollida` (las canalizaciones nacen y se validan en el acto) y cada
+canalización tiene su ENT y su REC, como en la de un producto (deuda 231). El mismo prefijo `D-AAMMDD-XXX` sirve a los dos
+orígenes (deuda 232). Prueba: `scripts/sql/prova-operacio-multiple.sql` (47 ok).

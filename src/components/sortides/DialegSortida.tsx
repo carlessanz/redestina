@@ -19,7 +19,7 @@ import { Package } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
 import { esVendaOMaquila } from '../../lib/albaransRecollida'
-import type { FilaSortida } from '../../types'
+import type { SortidaFila } from '../../types'
 import FitxaOperacio from '../FitxaOperacio'
 import DocumentsCanalitzacio from '../DocumentsCanalitzacio'
 import AlbaransRecollida from '../equip/AlbaransRecollida'
@@ -39,7 +39,7 @@ interface Props {
   /** La canalización abierta (de la URL), o null. */
   canalizacionId: string | null
   /** Su fila, si está en la página que se ve. */
-  fila: FilaSortida | undefined
+  fila: SortidaFila | undefined
   onTanca: () => void
   /** La ficha ha cambiado algo (p. ej. un registro de recogida): la tabla se relee. */
   onCanvi: () => void
