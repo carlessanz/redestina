@@ -448,3 +448,6 @@
 - **30-11-2026 · feedback Dani & Sebas, fases 1-6** (`20270622100000`…`20270626100000`): Vitest **2.710 (124 ficheros, 1
   saltada)** + 65 de Deno; arnés del clon **2.917/2.917 y 43 sin datos**. E2E de las fases contra el clon en verde salvo el
   paso 8b de `circuit-tomaquet` (el CR suma kg de otras pruebas acumuladas en el clon; no es regresión).
+  Publicado el mismo día (`c905eb1`; las seis migraciones con `scripts/data/publicar-feedback-dani-sebas.sh`, y
+  `crear-oferta`, `recollides-programades` y `whatsapp-webhook`): producción **2.864/2.864 y 96 sin datos**; Vercel
+  `success` para el SHA; cortina 401; CORS al dominio en `crear-oferta`.
