@@ -98,7 +98,7 @@ import {
   aplicaPredeterminats, estatLlocHabitual, recalculaDelLloc, treuProposatsQueNoApliquen, ubicacioPerConfirmar,
 } from '../lib/predeterminatsOferta'
 import {
-  clauErrorProductes, cosAmbProductes, desDeCos, errorsFiles, filaDelIndex, filesUtils, type FilaProducte,
+  clauErrorProductes, cosAmbProductes, desDeCos, errorsFiles, filaBuida, filaDelIndex, filesUtils, type FilaProducte,
 } from '../lib/altaMultiproducte'
 import AltresProductes from './oferta/AltresProductes'
 
@@ -257,11 +257,19 @@ export interface PropsFormulariNovaOferta {
   onEditada?: (estado: string | null) => void | Promise<unknown>
   /** Si no se pasa, no se pinta el botón de cancelar. */
   onCancel?: () => void
+  /**
+   * Alta asistida con «Diversos productes» (reunión del 30-11-2026): las filas de los otros
+   * productos se ven desde el principio, en el bloque del producto y con una vacía ya añadida,
+   * con un aviso de que saldrán ofertas independientes y un solo mensaje. El cuerpo que se manda
+   * a `crear-oferta` no cambia (`cosAmbProductes`). Al editar no aplica.
+   */
+  multiproducte?: boolean
 }
 
 export default function FormulariNovaOferta({
   productorId, bloqueja = false, motiuModalitat, onCreada, onCancel,
   mode = 'crear', oferta = null, esEquip = false, kgCanalitzats = 0, onEsborranyDesat, onEsborrat, onEditada,
+  multiproducte = false,
 }: PropsFormulariNovaOferta) {
   const { t, lang } = useT()
   const { confirma, dialeg: dialegConfirma } = useConfirma()
@@ -327,6 +335,20 @@ export default function FormulariNovaOferta({
   const [errorsExtres, setErrorsExtres] = useState<Record<string, string>>({})
   /** Cambiar las filas quita sus marcas: igual que tocar un campo marcado (`set`). */
   const canviaExtres = (files: FilaProducte[]) => { setExtres(files); setErrorsExtres({}) }
+  /**
+   * «Diversos productes»: una fila vacía en cuanto el formulario ha cargado (después de recuperar
+   * lo que hubiera a medias, que puede traer las suyas). Una sola vez por elección: si después se
+   * quita, no vuelve a aparecer. Volver a «Un producte» no borra nada: las filas escritas siguen
+   * en su sitio de siempre (y una en blanco no se manda).
+   */
+  const multi = multiproducte && !editar
+  const sembrat = useRef(false)
+  useEffect(() => {
+    if (!multi) { sembrat.current = false; return }
+    if (carregant || sembrat.current) return
+    sembrat.current = true
+    setExtres((e) => (e.length === 0 ? [filaBuida()] : e))
+  }, [multi, carregant])
 
   useEffect(() => {
     if (!productorId) { setCarregant(false); return }
@@ -1274,6 +1296,13 @@ export default function FormulariNovaOferta({
       </Collapsible>
       )}
 
+      {/* «Diversos productes» (alta asistida): qué va a pasar, antes de empezar. */}
+      {multi && (
+        <p className="rounded-md bg-secondary/60 p-3 text-sm" data-testid="avis-multiproducte">
+          {t('mp.diversos_avis')}
+        </p>
+      )}
+
       {blocs.map((bloc, i) => {
         const obert = i <= obertsAra
         if (!obert) {
@@ -1327,8 +1356,9 @@ export default function FormulariNovaOferta({
                 </div>
               ))}
               {/* Los OTROS productos (fase 6a), en el bloque de la cantidad: el primero ya tiene
-                  producto y kilos. Ni al editar (es UNA oferta) ni sin bloques (servidor viejo). */}
-              {!editar && (bloc.clau === 'quantitat' || blocs.length === 1) && (
+                  producto y kilos. Ni al editar (es UNA oferta) ni sin bloques (servidor viejo).
+                  Con «Diversos productes» (30-11-2026), junto al producto principal: en su bloque. */}
+              {!editar && (bloc.clau === (multi ? 'producte' : 'quantitat') || blocs.length === 1) && (
                 <AltresProductes files={extres} onChange={canviaExtres} opcionsProducte={opcionsProducte}
                   principal={esBuit(datos.producte) ? null : String(datos.producte)}
                   ambCaixes={campos.some((c) => c.clave === 'caixes' && aplica(c))}

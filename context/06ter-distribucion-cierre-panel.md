@@ -2995,3 +2995,30 @@ assistida» en `/equip/ofertes` y `/equip/canalitzacio`, solo con `ctx.potAprova
 - Lógica pura `lib/sollicitudMultiproducte.ts` y clientes que no lanzan `lib/sollicituds.ts`; claves `smp.*` (compuesta
   `smp.r_` declarada en `tests/i18n.test.ts`). Pruebas: `tests/sollicitudMultiproducte.test.ts`,
   `tests/e2e/multiproducte-circuit.e2e.ts` (nivel 2 y nivel 1 —este abre el diálogo desde la ficha—, 360 px).
+
+## Feedback Dani & Sebas, fase 1 (30-11-2026, `20270622100000`)
+
+Plan: Drive `3. Claude Code/2026-11-30-plan-modificaciones-feedback-dani-sebas.md` (reunión semanal del 30-11).
+
+- **«Seguiment de canalitzacions»** (`OfferDetail.tsx`): tarjeta justo después de la del proceso (donde está «Assigna
+  l'oferta»), con dos subsecciones: `#od-pendents` «Interessos pendents de confirmar» (respuestas `acceptada` con
+  aprobación `pendent`/`proposada`, con fecha y hora propuestas) y `#od-canalitzacions` «Canalitzacions assignades» (con
+  distintivo del estado de la recogida: pendent · per validar · validada). Lo enviado sin respuesta y lo rechazado o
+  declinado, en dos `<details>` plegados. Lo aprobado ya no sale como interés: es su canalización. Tras asignar, scroll a
+  `od-canalitzacions`. Solo panel del equipo (`OfferDetail` solo lo monta `routes/equip/OfertaDetall.tsx`).
+- **Albaranes**: fuera los enlaces ENT/REC de cada canalización (`od-albara-sortida`/`od-albara-rec` retirados); queda
+  «Albarans» (`od-albarans`), que abre `AlbaransRecollida` (ver · descarga · comparte · **«Edita»** →
+  `/equip/albarans/:id`). También sale para una recogida sin validar con albarán ya numerado (heredado).
+- **Pop-up de Entrades i sortides** (`DialegSortida`): dos columnas ≥lg, `FitxaOperacio` + «Obre l'oferta» a la
+  izquierda y `es-albarans` (`AlbaransRecollida`, o `DocumentsCanalitzacio` en venta/maquila sin albarán) a la derecha.
+- **Barra de etapas** (`procesOferta.puntOferta`): «Tancada» solo con `estado = 'cerrada'`; con el REC conciliado y la
+  oferta abierta, variantes `assignada·parcial_rec`/`coberta_rec` que dicen qué falta (también para el productor). La
+  línea del listado muestra `off.pas_falta_desti`.
+- **Cierre automático (4.5)**: `recalcula_estat_excedent` y `registrar_desti_final` hacen avanzar también la
+  `no_colocada` (todo con destino: `cerrada` sin abiertas, `bloqueada` con abiertas; si falta, se queda); el trigger de
+  conciliación también cierra una `publicada`. La migración pone al día las existentes (clon: 3 fixtures a `cerrada`).
+  Prueba: `scripts/sql/prova-tancament-automatic.sql` (19/19). Lo que sigue en «Actives» con todo asignado son
+  `bloqueada` con recogidas por registrar o validar: piden acción.
+- **Multiproducto visible**: `DialegNovaOfertaAssistida` pregunta «Un producte / Diversos productes» tras elegir la
+  productora (`dnoa-tipus-un`/`-diversos`); con varios, `FormulariNovaOferta` (prop `multiproducte`) pone
+  `AltresProductes` en el bloque «Producte» con una fila vacía y el aviso `avis-multiproducte`. Mismo cuerpo a `crear-oferta`.

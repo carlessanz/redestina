@@ -248,3 +248,11 @@
 Toda tabla operativa nueva (que cuelgue de una ficha, una oferta o un documento) se añade a `v_ordre` de
 `reiniciar_dades_operatives()` en la misma migración que la crea; si no, el vaciado falla (FK `restrict`, se revierte
 entero) o deja filas sueltas (FK `set null`). Detalle en `context/06`.
+
+### Listas largas de ids por lotes (30-11-2026)
+
+Un `.in('col', ids)` o `.or(…in.(…))` con cientos de ids genera una URL de más de 8 KB y la pasarela la corta antes de
+llegar a la base (`net::ERR_FAILED`, sin estado HTTP): «Les meves ofertes» de una productora con ~210 ofertas no cargaba.
+Toda consulta con una lista de ids que pueda crecer va por `perLots()` de `src/lib/lots.ts` (lotes de 100, en paralelo,
+primer error). Ya lo usan `routes/productor/Ofertes.tsx`, `carregaDestins` y `carregaRecollidesPerValidar`.
+

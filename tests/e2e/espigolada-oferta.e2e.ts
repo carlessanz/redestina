@@ -156,8 +156,15 @@ test('2. assignació directa a una entitat social i recollida registrada i valid
   await expect.poll(() => sql(`select estado from excedentes where id = '${oferta}'`)).toBe('cerrada')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(fila.getByTestId('od-albara-sortida')).toHaveText(/ENT/)
-  await expect(fila.getByTestId('od-albara-rec')).toHaveText(/REC/)
+  // Los albaranes viven dentro de «Albarans» (30-11-2026): ni ENT ni REC sueltos en la fila.
+  await expect(fila.getByTestId('od-albara-sortida')).toHaveCount(0)
+  await fila.getByTestId('od-albarans').click()
+  const albs = page.getByRole('dialog').getByTestId('albara-recollida')
+  await expect(albs).toHaveCount(2, { timeout: 30_000 })
+  await expect(albs.first()).toContainText(/ENT/)
+  await expect(albs.nth(1)).toContainText(/REC/)
+  await expect(page.getByRole('dialog').getByTestId('albara-recollida-edita')).toHaveCount(2)
+  await page.keyboard.press('Escape')
 })
 
 test('3. edició: ja collit → al camp → «Espigolada»', async ({ page }) => {

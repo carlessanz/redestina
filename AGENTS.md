@@ -37,7 +37,7 @@ registran las **canalizaciones** hasta el cierre con kg reales, albaranes y cert
 - **Documentación fuera del repo**: `docs/` (ignorado; funcionales y credenciales) y la carpeta de
   Drive `…/03-Redestina/` (se escribe solo en `3. Claude Code/`, nunca datos personales; detalle en
   `CLAUDE.md`; jerarquía de documentos en `context/01`).
-- **Planes** (`3. Claude Code/`): **DIC 26** publicado el 25-11 (`2026-11-25-plan-trabajo-dic-26.md`); plan 1 CRM (1E solo en el clon).
+- **Plan vigente** (`3. Claude Code/`): `2026-11-30-plan-modificaciones-feedback-dani-sebas.md`.
 - Vocabulario: la tabla `excedentes` es la «oferta» de los textos («AFCV» en el funcional).
 
 ## 1bis. Visión funcional (objetivo ↔ construido)
@@ -260,8 +260,7 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
   `authenticated` si es interna o de trigger); `auditoria_funcions_obertes()` debe seguir en
   **0 filas** (lo vigila el arnés). `create or replace` **no cambia `returns table`** ni el
   número de argumentos: drop + create + revoke/grant.
-- **Superficie de escritura de los paneles = RPC**, no políticas (familias y nombres exactos: `context/04bis`,
-  «Familias de RPC»; `registrar_recollida` del receptor **solo declara**, `validar_recollida` del admin emite y concilia).
+- **Superficie de escritura de los paneles = RPC**, no políticas (familias y nombres: `context/04bis`; `registrar_recollida` del receptor **solo declara**, `validar_recollida` del admin emite y concilia).
   **Asignación** (`context/04bis`): `assignar_directe` (nivel 1; venta: precio y aceptación),
   `modificar_assignacio`, `anular_assignacio` (motivo; aviso `assignacio_anulada`), `fixar_preu_acordat`. Estado de la
   oferta solo por `recalcula_estat_excedent()`; **las anuladas no cuentan**. **Propuesta** (fase 5): `proposar_canvis`
@@ -347,25 +346,27 @@ Lo que manda hoy, en una línea cada uno:
   D4; esborranys `crear-oferta/esborrany`·`/publicar`; `FitxaOferta` (ficha, texto, «Comparteix»).
 - **Recogida** (fase 3, `context/06ter`): el receptor declara o el equipo registra; validar emite y concilia el ENT y
   el REC de esa recogida (venta/maquila: sin albarán); el job solo avisa.
-- **Destino final** (`DestiFinal`): `cerrada` = todo con destino; `no_colocada` = falta; `cancelada` = error con motivo.
+- **Destino final** (`DestiFinal`): `cerrada` = todo con destino (sola); `no_colocada` = falta (solo avanza);
+  `cancelada` = error con motivo.
 - **Proposa canvis** (`?resposta=<id>`); contadores en vivo (`useComptadorsEnViu`); ficha de la operación
   (`operacio_detall`); **enlaces directos**: la URL abre el diálogo (`useDialegPerUrl`; `context/06ter`).
+- **Detalle de oferta** (30-11): «Seguiment de canalitzacions» tras «Assigna l'oferta»; albaranes solo por «Albarans»
+  (`AlbaransRecollida` con «Edita», también en sortides); «Tancada» solo si `cerrada`.
 - **Firma**: `DialegSignaDocument` (**`accionsSignatura()` decide el botón**); `DialegCertificatDonacio`; `SeccioEquip`.
 - **Importa des d'Excel** (`ImportaEntitats`, §6). **Convenio único de col·laboració** por papel. Filtros comunes
   (`lib/filtres.ts`, `lib/territori.ts`). **Diagnòstic**: lo contesta el equipo; la ficha y «El meu diagnòstic» lo leen (PDF);
   Pla = **expediente**.
 - **Alta de oferta por bloques** (`FormulariNovaOferta`): **Espigolada** solo con el producto en el campo = donación sin jornada, también al editar (`lib/modalitatsOferta.ts`, `BadgeEspigolada`); el lugar trae municipio, Maps, días y franja;
   disponible = hoy + 2; **causa por su subcausa** (`lib/causes.ts`).
-- **Productes** (D1-D2, `context/06ter`): Catàleg (precio vigente: último mes validado, si no el manual) · Preus de referència · Càrregues.
+- **Productes** (D1-D2, `context/06ter`): Catàleg (precio: último mes validado o el manual) · Preus · Càrregues.
 - **Entrades i sortides** (6.7, `context/06ter`): una fila por salida; modalidad REAL y **tipus d'operació** aparte
-  (filtro, `?per=` del «Resum», Excel; `lib/sortides.ts`); la fila abre `FitxaOperacio` (`?canalitzacio=`).
+  (filtro, `?per=`, Excel; `lib/sortides.ts`); la fila abre `FitxaOperacio` (`?canalitzacio=`).
 - **Ofertes del equipo** (`context/06ter`, `lib/llistatOfertes.ts`): orden por Disponibilitat (vencidas arriba), **sin
   referencia**; filtros tipus d'operació y modalidad prevista; pestañas por `?tab=` (con Històric). Canalització, sin cerradas.
-- **Multiproducto** (fase 6, `context/06ter`): alta con «Afegir un altre producte» (`productes` solo con ≥2), bloque
-  `DisponibilitatMultiproducte` y envío por entidad; Mercat `?disponibilitat=`, tarjeta por solicitud en Aprovacions,
-  `?recollida=<sollicitud>` y «Valida totes» (lógica pura en `lib/altaMultiproducte.ts` y `lib/sollicitudMultiproducte.ts`).
-- **Registrar operació realitzada** (3.7): junto a «Nova oferta assistida» → `DialegOperacioRealitzada` → la RPC con la
-  sesión; distintivo `BadgeRegistrePosteriori`.
+- **Multiproducto** (fase 6, `context/06ter`): el alta asistida pregunta «Un producte / Diversos productes»
+  (`productes` solo con ≥2); `DisponibilitatMultiproducte`, Mercat `?disponibilitat=`, solicitud en Aprovacions,
+  `?recollida=<sollicitud>` y «Valida totes» (`lib/altaMultiproducte.ts`, `lib/sollicitudMultiproducte.ts`).
+- **Registrar operació realitzada** (3.7): `DialegOperacioRealitzada` → la RPC con la sesión; `BadgeRegistrePosteriori`.
 - **Días de recogida** (fase 4): con `dies_recollida`, `CampsRecollida` solo ofrece esos días (`lib/diesRecollida.ts`;
   el equipo, `nomesAvisa`); `EditorDiesFranges` en la ficha y en el lugar nuevo del alta; la oferta solo marca los días del lugar.
   **Selectores predictivos** (`SelectorEntitat`) y buscador en Aprovacions, Tancament y Plans; «Transformació en obrador» = `maquila`.
@@ -413,10 +414,10 @@ un alta manda el acceso por correo (`enviar-acceso`).
 - **Ningún componente React se define dentro de otro** (el campo pierde el foco en cada tecla;
   `tests/componentsNiats.test.ts`).
 - `sendWhatsApp()` y los clientes de `src/lib` nunca lanzan. El tipo de una fila vive junto a su
-  `select`; **la lista de columnas de un `.select()` va en un solo literal**.
+  `select`; **la lista de columnas de un `.select()` va en un solo literal**. `.in()` largo: `perLots()`.
 - Migraciones `AAAAMMDDHHMMSS_desc.sql`, nunca editar una aplicada; **su número es el del
   fichero** (`aplicar-migracion.ts` lo registra así; `apply_migration` del MCP no se usa).
-  Compatibles hacia atrás con el frontend publicado. Última: `20270621100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
+  Compatibles hacia atrás con el frontend publicado. Última: `20270622100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
 - **Una sola rama en git (`main`) y en Supabase** (branching desactivado: las Edge Functions
   **no se despliegan con el push**).
 - El CLI dentro del sandbox necesita `HOME` escribible y `api.supabase.com` permitido; `db push`
@@ -539,10 +540,10 @@ git config core.hooksPath .githooks            # una vez por clon
 altas y checklist de ficha; 10 **datos reales de la Fundación** en `parametros_documentales`
 (Configuració › Fundació); 11 textos legales; 12 casar `municipio_ine` de las ubicaciones; 13 a qué causa nueva van FC y GD.
 
-**Deuda abierta (110 vivas; siguiente: 220; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
+**Deuda abierta (111 vivas; siguiente: 221; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
 **138** · **143** · **146** · **149** · **151-156** · **157-164** (flecos de la firma) · **165-167** y **171** (importador) ·
 **169** (cambio de correo) · **170** · **172**/**179** (`drop` pendientes) · **173** · **181-189** · **191** · **192** (modelo
-heredado y espigoladas) · **193·195-203** · **204** · **205** · **206** · **207·209-212** (operación a posteriori) · **213-218** (multiproducto) · **219** (dos pruebas SQL antiguas).
+heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220**.
 Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 **133·134** (frenos), **137**, **141**, **148**. El resto (entradas 4–116), en §12bis.
 
@@ -551,7 +552,7 @@ Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 ## 13. Al terminar cualquier cambio
 
 1. **`npm run check`** en verde (tipos, `lint`, `vitest run`, `deno check`, `deno test` del PDF).
-   **Referencia: 2.603 de Vitest (118 ficheros, 1 saltada) + 65 de Deno.**
+   **Referencia: 2.622 de Vitest (119 ficheros, 1 saltada) + 65 de Deno.**
 2. `npm run build` si toca `src/`.
 3. `deno run -A scripts/comprobar-rls.ts` si toca datos, políticas o roles.
    **Referencia: clon 2.668/2.668 y 43 sin datos (25-11); producción 2.621/2.621 y 90 (25-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.

@@ -65,6 +65,9 @@ function totsElsPunts(): { nom: string; punt: PuntProces }[] {
     { nom: 'rec entregat', fets: { ...base, estado: 'bloqueada', albaraRec: rec('entregado'), pendentDeMi: true } },
     { nom: 'rec confirmat', fets: { ...base, estado: 'bloqueada', albaraRec: rec('confirmado') } },
     { nom: 'rec conciliat', fets: { ...base, estado: 'bloqueada', albaraRec: rec('conciliado') } },
+    // 30-11-2026: REC conciliado con la oferta abierta → la etapa del reparto con variante `_rec`.
+    { nom: 'rec conciliat, parcial', fets: { ...base, estado: 'parcial', kgCanalitzats: 40, kgSenseDesti: 60, albaraRec: rec('conciliado') } },
+    { nom: 'rec conciliat, tancada', fets: { ...base, estado: 'cerrada', kgCanalitzats: 100, albaraRec: rec('conciliado') } },
     { nom: 'tancada', fets: { ...base, estado: 'cerrada', kgCanalitzats: 100 } },
     { nom: 'vençuda', fets: { ...base, vencuda: true } },
     { nom: 'vençuda parcial', fets: { ...base, estado: 'parcial', vencuda: true, kgCanalitzats: 30 } },
@@ -146,7 +149,8 @@ describe('puntOferta: de qué estado sale qué etapa', () => {
       ['emitido', 'recollida', 2, 'emes'],
       ['entregado', 'recollida', 2, 'entregat'],
       ['confirmado', 'confirmada', 3, null],
-      ['conciliado', 'tancada', 4, null],
+      // Conciliado pero la oferta sigue `parcial`: no es «Tancada» (30-11-2026).
+      ['conciliado', 'assignada', 1, 'parcial_rec'],
     ]
     for (const [estado, etapa, index, variant] of casos) {
       const p = puntOferta({ ...base, estado: 'parcial', albaraRec: rec(estado) }, 'equip')
@@ -189,6 +193,30 @@ describe('puntOferta: de qué estado sale qué etapa', () => {
   })
 })
 
+describe('«Tancada» solo con la oferta cerrada (reunión del 30-11-2026)', () => {
+  it('REC conciliado y oferta parcial: assignada·parcial_rec, con los kilos sin destino', () => {
+    const f: FetsOferta = { ...base, estado: 'parcial', kgCanalitzats: 40, kgSenseDesti: 60, albaraRec: rec('conciliado') }
+    const e = puntOferta(f, 'equip')
+    expect([e.etapa, e.index, e.variant, e.emToca]).toEqual(['assignada', 1, 'parcial_rec', true])
+    expect(e.vars).toEqual({ kg: 40, total: 100, m: 60 })
+    const p = puntOferta(f, 'productor')
+    expect([p.etapa, p.variant, p.emToca]).toEqual(['assignada', 'parcial_rec', false])
+    expect(p.vars).toEqual({ n: 40, m: 60 })
+  })
+  it('REC conciliado y oferta coberta: pendiente de cerrar, le toca al equipo', () => {
+    const e = puntOferta({ ...base, estado: 'bloqueada', kgCanalitzats: 100, albaraRec: rec('conciliado') }, 'equip')
+    expect([e.etapa, e.index, e.variant, e.emToca]).toEqual(['assignada', 1, 'coberta_rec', true])
+  })
+  it('REC conciliado y vencida: manda el aviso de vencida', () => {
+    const e = puntOferta({ ...base, estado: 'parcial', kgCanalitzats: 40, vencuda: true, albaraRec: rec('conciliado') }, 'equip')
+    expect([e.etapa, e.index]).toEqual(['vencuda', 1])
+  })
+  it('REC conciliado y oferta cerrada: tancada', () => {
+    const e = puntOferta({ ...base, estado: 'cerrada', kgCanalitzats: 100, albaraRec: rec('conciliado') }, 'equip')
+    expect([e.etapa, e.index, e.variant]).toEqual(['tancada', 4, null])
+  })
+})
+
 describe('«vençuda» solo desplaza las dos primeras etapas, y solo para el equipo', () => {
   it('el productor nunca la ve', () => {
     expect(puntOferta({ ...base, vencuda: true }, 'productor').etapa).toBe('publicada')
@@ -220,8 +248,12 @@ describe('puntOferta: recogidas registradas pendientes de validar (17-10-2026)',
     expect(estatSimpleOferta(p).estat).toBe('sortida')
   })
   it('con el REC ya emitido manda el albarán', () => {
+    const p = puntOferta({ ...base, estado: 'bloqueada', albaraRec: rec('emitido'), nRecollidesPerValidar: 1 }, 'equip')
+    expect([p.etapa, p.variant]).toEqual(['recollida', 'emes'])
+  })
+  it('con el REC conciliado y la oferta abierta, lo que toca es validar la que falta', () => {
     const p = puntOferta({ ...base, estado: 'bloqueada', albaraRec: rec('conciliado'), nRecollidesPerValidar: 1 }, 'equip')
-    expect(p.etapa).toBe('tancada')
+    expect([p.etapa, p.variant, p.emToca]).toEqual(['recollida', 'validacio', true])
   })
 })
 
@@ -425,7 +457,7 @@ describe('la nota del «producte al camp» (F3)', () => {
   // Con la jornada ya conciliada, la nota del generador va en pasado: «seran els que es
   // pesin aquell dia» sería falso con los kilos ya pesados (28-09-2026).
   it('cerrada, la nota de la espigolada del generador va en pasado', () => {
-    const tancat: FetsOferta = { ...base, espigoladaId: 'j', albaraRec: rec('conciliado') }
+    const tancat: FetsOferta = { ...base, estado: 'cerrada', espigoladaId: 'j', albaraRec: rec('conciliado') }
     expect(puntOferta(tancat, 'productor').notaClau).toBe('proc.p_nota_espigolada_fet')
     expect(puntOferta(tancat, 'equip').notaClau).toBe('proc.e_nota_espigolada')
   })
@@ -484,7 +516,7 @@ describe('emToca dice la verdad sobre quién actúa', () => {
       { ...base, estado: 'bloqueada' as EstadoExcedente },
       { ...base, albaraRec: rec('emitido') },
       { ...base, albaraRec: rec('confirmado') },
-      { ...base, albaraRec: rec('conciliado') },
+      { ...base, estado: 'cerrada' as EstadoExcedente, albaraRec: rec('conciliado') },
       { ...base, estado: 'cancelada' as EstadoExcedente },
     ]) {
       expect(puntOferta(fets, 'productor').emToca).toBe(false)
@@ -493,7 +525,7 @@ describe('emToca dice la verdad sobre quién actúa', () => {
 
   it('el equipo NO actúa cuando la pelota está en el tejado del productor ni al final', () => {
     expect(puntOferta({ ...base, albaraRec: rec('entregado') }, 'equip').emToca).toBe(false)
-    expect(puntOferta({ ...base, albaraRec: rec('conciliado') }, 'equip').emToca).toBe(false)
+    expect(puntOferta({ ...base, estado: 'cerrada', albaraRec: rec('conciliado') }, 'equip').emToca).toBe(false)
     expect(puntOferta({ ...base, estado: 'cancelada' }, 'equip').emToca).toBe(false)
   })
 
@@ -595,7 +627,9 @@ describe('el estado SIMPLE de los paneles externos (revisión del 23-09-2026)', 
     expect(o({ estado: 'parcial', kgCanalitzats: 30 })).toBe('sortida')
     expect(o({ estado: 'bloqueada', kgCanalitzats: 100 })).toBe('sortida')
     expect(o({ estado: 'bloqueada', kgCanalitzats: 100, albaraRec: rec('entregado') })).toBe('sortida')
-    expect(o({ estado: 'bloqueada', kgCanalitzats: 100, albaraRec: rec('conciliado') })).toBe('finalitzada')
+    expect(o({ estado: 'cerrada', kgCanalitzats: 100, albaraRec: rec('conciliado') })).toBe('finalitzada')
+    // Con el REC conciliado y la oferta aún abierta no está finalizada (30-11-2026).
+    expect(o({ estado: 'bloqueada', kgCanalitzats: 100, albaraRec: rec('conciliado') })).toBe('sortida')
   })
 
   it('las salidas', () => {

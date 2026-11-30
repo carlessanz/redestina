@@ -350,7 +350,7 @@ export const CLAUS_PAS_LLISTAT: readonly string[] = [
   'proc.e_recollida_validacio_t',
   'proc.e_recollida_emes_t',
   'proc.e_recollida_entregat_t',
-  'proc.e_tancada_t',
+  'off.pas_falta_desti',
   'proc.e_vencuda_t',
   'proc.e_sense_desti_t',
 ] as const
@@ -387,7 +387,11 @@ export function pasLlistat(punt: PuntProces, fets: FetsOferta, r: ResumOferta | 
       return fes('off.pas_sense_enviar', true)
     case 'assignada':
       if (res.nPerAprovar > 0) return fes('off.pas_per_aprovar', true, { n: res.nPerAprovar })
-      return punt.variant === 'parcial' ? fes('off.pas_busca_resta', true) : null
+      if (punt.variant === 'parcial') return fes('off.pas_busca_resta', true)
+      // Con las recogidas hechas ya conciliadas pero la oferta abierta (30-11-2026): falta
+      // cerrarla —kilos sin destino o una recogida por registrar—, no «Tancada».
+      if (punt.variant === 'parcial_rec' || punt.variant === 'coberta_rec') return fes('off.pas_falta_desti', true)
+      return null
     case 'vencuda':
       return fes('proc.e_vencuda_t', true)
     case 'recollida':
@@ -396,10 +400,10 @@ export function pasLlistat(punt: PuntProces, fets: FetsOferta, r: ResumOferta | 
       return fes('proc.e_recollida_entregat_t', punt.emToca)
     case 'confirmada':
       return fes('off.pas_per_conciliar', punt.emToca)
+    // «Tancada» solo sale de una oferta `cerrada` (`puntOferta`, 30-11-2026), y las del
+    // Històric no llevan línea: el badge ya es el final.
     case 'tancada':
-      // Una que todavía no es `cerrada` pero ya tiene el REC conciliado (le falta el destino
-      // de algún kilo): se dice; las del Històric no llevan línea.
-      return fets.estado === 'cerrada' ? null : fes('proc.e_tancada_t', false)
+      return null
     case 'sense_desti':
       return fes('proc.e_sense_desti_t', punt.emToca)
     default:

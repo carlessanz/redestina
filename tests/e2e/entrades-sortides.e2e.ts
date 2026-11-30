@@ -59,6 +59,9 @@ test('clicar una fila abre la ficha de la operación y la URL lo lleva', async (
   await page.goto(url)
   await expect(page.getByTestId('fitxa-operacio')).toBeVisible()
   await expect(page.getByTestId('es-enllacos').getByRole('link', { name: /Obre l’oferta|Abre la oferta/ })).toBeVisible()
+  // Los albaranes (o los documentos de una venta) dentro del diálogo, sin enlaces sueltos (30-11-2026).
+  await expect(page.getByTestId('es-albarans')).toBeVisible()
+  await expect(page.getByTestId('es-enllacos').getByRole('link')).toHaveCount(1)
 })
 
 test('la pestaña Resum agrupa por entidad productora', async ({ page }) => {

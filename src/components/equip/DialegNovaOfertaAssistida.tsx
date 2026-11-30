@@ -18,14 +18,20 @@
 //
 // 17-11-2026 (fase A del punto 3): la entidad se elige con UN buscador (`CercadorOpcions`), en
 // vez de un campo de búsqueda y un desplegable aparte que había que usar uno detrás del otro.
+//
+// 30-11-2026 (reunión con la Fundació): tras la productora, «Un producte» / «Diversos productes».
+// El multiproducto ya existía, pero su botón salía al final del bloque de la cantidad y nadie lo
+// encontraba. Con «Diversos productes» el formulario arranca con las filas de los otros productos
+// a la vista (`multiproducte`); el contrato con `crear-oferta` no cambia.
 
 import { useEffect, useMemo, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Check, Loader2 } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { useProductorsActius } from '../../hooks/useProductorsActius'
 import FormulariNovaOferta from '../FormulariNovaOferta'
 import CercadorOpcions from '../CercadorOpcions'
 import type { ResultatNovaOferta } from '../FormulariNovaOferta'
+import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
@@ -48,10 +54,17 @@ export default function DialegNovaOfertaAssistida({ obert, onTancar, onCreada, o
   // La lista de productoras activas, compartida con «Registrar operació realitzada».
   const { productors, carregant } = useProductorsActius(obert)
   const [triat, setTriat] = useState('')
+  // Uno o varios productos: por defecto, uno (el alta de siempre).
+  const [diversos, setDiversos] = useState(false)
 
   useEffect(() => {
-    if (!obert) setTriat('')
+    if (!obert) { setTriat(''); setDiversos(false) }
   }, [obert])
+
+  const tipus = [
+    { diversos: false, id: 'un', titol: t('canalz.nova_un'), desc: t('canalz.nova_un_d') },
+    { diversos: true, id: 'diversos', titol: t('canalz.nova_diversos'), desc: t('canalz.nova_diversos_d') },
+  ]
 
   // Por nombre (y la población de detalle, en la que también se busca), sin acentos.
   const opcions = useMemo(
@@ -107,6 +120,31 @@ export default function DialegNovaOfertaAssistida({ obert, onTancar, onCreada, o
             <p className="mt-4 text-sm text-muted-foreground">{t('canalz.nova_tria')}</p>
           )}
 
+          {/* Uno o varios productos, a la vista antes de empezar (30-11-2026). */}
+          {triat && (
+            <div className="mt-4 max-w-xl">
+              <p id="dnoa-tipus-l" className="mb-1.5 text-sm font-medium leading-snug">{t('canalz.nova_tipus')}</p>
+              <div role="radiogroup" aria-labelledby="dnoa-tipus-l" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {tipus.map((o) => {
+                  const on = diversos === o.diversos
+                  return (
+                    <Button key={o.id} type="button" role="radio" aria-checked={on}
+                      variant={on ? 'default' : 'outline'} data-testid={`dnoa-tipus-${o.id}`}
+                      className="h-auto min-h-11 flex-col items-start gap-0.5 whitespace-normal py-2 text-left"
+                      onClick={() => setDiversos(o.diversos)}>
+                      <span className="flex items-center gap-1.5 font-semibold">
+                        {on && <Check className="size-4" aria-hidden />}{o.titol}
+                      </span>
+                      <span className={on ? 'text-xs font-normal text-primary-foreground/80' : 'text-xs font-normal text-muted-foreground'}>
+                        {o.desc}
+                      </span>
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
           {triat && (
             <div className="mt-4">
               {/* `key` por productor: al cambiar de organización hay que volver a pedir el
@@ -116,6 +154,7 @@ export default function DialegNovaOfertaAssistida({ obert, onTancar, onCreada, o
                 key={triat}
                 productorId={triat}
                 esEquip
+                multiproducte={diversos}
                 onCreada={onCreada}
                 onEsborranyDesat={(id) => (onEsborranyDesat ? onEsborranyDesat(id) : onTancar())}
                 onCancel={onTancar}

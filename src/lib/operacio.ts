@@ -5,6 +5,7 @@
 
 import { supabase } from './supabase'
 import { estatValidacio } from './registreRecollida'
+import { perLots } from './lots'
 import type { DatesValidacio, ResultatRecollida } from './registreRecollida'
 
 // `registrada` (17-10-2026): el receptor ha declarado los kilos y espera la validación de un
@@ -286,13 +287,14 @@ export async function retornaRecollida(camps: {
 export async function carregaRecollidesPerValidar(excedentIds: string[]): Promise<Record<string, number>> {
   if (excedentIds.length === 0) return {}
   try {
-    const { data, error } = await supabase
+    // Por lotes (`lib/lots.ts`): la lista de una productora grande no cabe en una URL.
+    const { data, error } = await perLots(excedentIds, (lot) => supabase
       .from('canalizaciones')
       .select('excedente_id, recollida_registrada_at, recollida_validada_at, recollida_retornada_at')
-      .in('excedente_id', excedentIds)
+      .in('excedente_id', lot)
       .neq('estado', 'anulada')
       .not('recollida_registrada_at', 'is', null)
-      .is('recollida_validada_at', null)
+      .is('recollida_validada_at', null))
     if (error) return {}
     const per: Record<string, number> = {}
     for (const c of ((data as unknown as (DatesValidacio & { excedente_id: string | null })[] | null) ?? [])) {

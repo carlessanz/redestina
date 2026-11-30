@@ -115,10 +115,20 @@ test('a. donació: assignar en un acte i registrar la recollida → ENT i REC pr
   expect(sql(`select estado || ':' || (kg_conciliados = 80) from canalizaciones where id = '${canal}'`)).toBe('conciliada:true')
   await expect.poll(() => sql(`select estado from excedentes where id = '${oferta}'`)).toBe('cerrada')
 
-  // La ficha enseña la salida y el REC de esa recogida, con su número.
+  // La ficha enseña la salida y el REC de esa recogida, con su número, DENTRO de «Albarans»
+  // (30-11-2026): la fila ya no lleva un enlace por documento, y cada uno tiene «Edita».
   await tanca(page)
-  await expect(fila.getByTestId('od-albara-sortida')).toHaveText(/ENT/)
-  await expect(fila.getByTestId('od-albara-rec')).toHaveText(/REC/)
+  await expect(fila.getByTestId('od-albara-sortida')).toHaveCount(0)
+  await expect(fila.getByTestId('od-albara-rec')).toHaveCount(0)
+  await fila.getByTestId('od-albarans').click()
+  const albs = page.getByRole('dialog').getByTestId('albara-recollida')
+  await expect(albs).toHaveCount(2, { timeout: 30_000 })
+  await expect(albs.first()).toContainText(/ENT/)
+  await expect(albs.nth(1)).toContainText(/REC/)
+  const edita = page.getByRole('dialog').getByTestId('albara-recollida-edita')
+  await expect(edita).toHaveCount(2)
+  await edita.first().click()
+  await expect(page).toHaveURL(/\/equip\/albarans\/[0-9a-f-]{36}/)
 })
 
 test('b. dues recollides de la mateixa oferta → dos REC, un per canalització', async ({ page }) => {

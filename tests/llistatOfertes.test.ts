@@ -132,6 +132,15 @@ describe('el paso del proceso de cada fila', () => {
     expect(pasDeLaFila(o, rec('borrador'), ara)).toBeNull()
   })
 
+  // 30-11-2026: con el REC conciliado y la oferta sin cerrar, la fila no dice «Tancada».
+  it('REC conciliado sin cerrar: «falta tancar-la», nunca «Tancada»', () => {
+    const r = resumPerOferta([canal({ estado: 'conciliada', kg_confirmados: 40, recollida_validada_at: '2026-11-18T10:00:00Z' })], [],
+      [{ excedente_id: 'o1', estado: 'conciliado', numero_completo: 'REC-2026-00001', entregado_at: null }])['o1']
+    expect(pasDeLaFila(oferta({ estado: 'parcial' }), r, ara)).toEqual({ clau: 'off.pas_falta_desti', vars: {}, emToca: true })
+    expect(pasDeLaFila(oferta({ estado: 'bloqueada' }), r, ara)?.clau).toBe('off.pas_falta_desti')
+    expect(pasDeLaFila(oferta({ estado: 'cerrada' }), r, ara)).toBeNull()
+  })
+
   it('vencida con kilos sin cubrir', () => {
     expect(pasDeLaFila(oferta({ disponible_hasta: '2026-11-01' }), undefined, ara)?.clau).toBe('proc.e_vencuda_t')
   })

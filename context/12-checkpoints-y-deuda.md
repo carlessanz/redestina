@@ -157,6 +157,7 @@ apuntarían a la nada. Un número retirado no se reutiliza jamás.
 
 ⚠️ **25-11-2026 (plan DIC 26, fase 5, `20270619100000`…`100300`): se abren de la 207 a la 212** (flecos de la operación registrada a posteriori): **104 vivas** y la siguiente es la 213.
 
+⚠️ **30-11-2026 (feedback Dani & Sebas, fase 1, `20270622100000`): se abre la 220**: **111 vivas** y la siguiente es la 221.
 ⚠️ **25-11-2026 (plan DIC 26, fase 6, `20270620100000`…`100600`): se abren de la 213 a la 219** (flecos del multiproducto y dos pruebas SQL antiguas) y se cierra la 208: **110 vivas** y la siguiente es la 220.
 
 ⚠️ **19-11-2026 (`20270610100000`…`100200`, fase 5 de los puntos 4-6): se abren de la 193 a la 197** (flecos de la propuesta de cambios y del envío automático de albaranes): **92 vivas** y la siguiente es la 198.
@@ -1051,3 +1052,6 @@ Las 131-135 y la 137 son **decisiones de producto o de política**, no defectos 
      espera el modelo heredado de REC por oferta («el trigger no ha creat els albarans esperats»). No pasan por el código
      de la fase 6; probablemente fallan desde la fase 3 de los puntos 4-6. Arreglo: rehacer el fixture o adaptarlas al
      REC por recogida. Precio: un rato cada una.
+220. **`registrar_desti_final` nunca baja el estado**: sobre una `bloqueada` cuyos destinos externos se reducen puede
+     quedarse `bloqueada` con kg sin destino (visto el 30-11-2026 al cerrar el punto 4.5, `20270622100000`). Arreglo:
+     delegar la transición en `recalcula_estat_excedent()`. Precio: poco; no se ha visto en uso real.

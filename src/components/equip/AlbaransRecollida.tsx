@@ -7,6 +7,9 @@
 //   · «Descarrega» → el PDF guardado con su número;
 //   · «Comparteix» → en el móvil, la hoja de compartir del sistema con el PDF adjunto; en el
 //     escritorio, la descarga (`compartirDocument.ts`).
+//   · «Edita» → la ficha administrativa del albarán (`/equip/albarans/:id`), donde se corrige,
+//     se anula o se rectifica (reunión del 30-11-2026: los albaranes viven DENTRO de la
+//     canalización, sin enlaces sueltos en la fila de la oferta).
 // Todo pasa por `descargar-documento` (URL firmada de 60 s); aquí no hay ninguna URL de Storage.
 //
 // Qué albaranes: la salida de la canalización (ENT; un OPE solo si es heredado) y su REC —el
@@ -16,7 +19,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { Download, Eye, Loader2, Share2 } from 'lucide-react'
+import { Download, Eye, Loader2, Pencil, Share2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
@@ -145,32 +148,40 @@ export default function AlbaransRecollida({ canalitzacio, excedentId, versio = 0
               </p>
               <Badge className={`mt-1 ${estilEstatAlbara(a.estado)}`}>{t(`alb.st_${a.estado}`)}</Badge>
             </div>
-            {docId ? (
-              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8" disabled={ocupat}
-                  onClick={() => void descarregador.mostra(docId)}>
-                  <Eye className="size-4" aria-hidden />{t('doc.view')}
-                </Button>
-                <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8" disabled={ocupat}
-                  onClick={() => void descarregador.descarrega(docId)}>
-                  {descarregador.ocupat === docId
-                    ? <Loader2 className="size-4 animate-spin" aria-hidden />
-                    : <Download className="size-4" aria-hidden />}
-                  {t('doc.download')}
-                </Button>
-                <Button size="sm" className="h-11 whitespace-normal md:h-8" disabled={ocupat}
-                  onClick={() => void comparteix(a, docId)}>
-                  {compartint === docId
-                    ? <Loader2 className="size-4 animate-spin" aria-hidden />
-                    : <Share2 className="size-4" aria-hidden />}
-                  {t('fo.comparteix')}
-                </Button>
-              </div>
-            ) : a.numero_completo ? (
-              <p className="text-xs text-muted-foreground">{t('doc.generating')}</p>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t('arec.sense_numero')}</p>
-            )}
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              {docId ? (
+                <>
+                  <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8" disabled={ocupat}
+                    onClick={() => void descarregador.mostra(docId)}>
+                    <Eye className="size-4" aria-hidden />{t('doc.view')}
+                  </Button>
+                  <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8" disabled={ocupat}
+                    onClick={() => void descarregador.descarrega(docId)}>
+                    {descarregador.ocupat === docId
+                      ? <Loader2 className="size-4 animate-spin" aria-hidden />
+                      : <Download className="size-4" aria-hidden />}
+                    {t('doc.download')}
+                  </Button>
+                  <Button size="sm" className="h-11 whitespace-normal md:h-8" disabled={ocupat}
+                    onClick={() => void comparteix(a, docId)}>
+                    {compartint === docId
+                      ? <Loader2 className="size-4 animate-spin" aria-hidden />
+                      : <Share2 className="size-4" aria-hidden />}
+                    {t('fo.comparteix')}
+                  </Button>
+                </>
+              ) : a.numero_completo ? (
+                <p className="text-xs text-muted-foreground">{t('doc.generating')}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">{t('arec.sense_numero')}</p>
+              )}
+              {/* La ficha administrativa: corregir, anular o rectificar (30-11-2026). */}
+              <Button asChild size="sm" variant="outline" className="h-11 whitespace-normal md:h-8">
+                <Link to={`/equip/albarans/${a.id}`} data-testid="albara-recollida-edita">
+                  <Pencil className="size-4" aria-hidden />{t('arec.edita')}
+                </Link>
+              </Button>
+            </div>
           </div>
         )
       })}

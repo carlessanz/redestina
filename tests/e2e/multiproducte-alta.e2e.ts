@@ -1,7 +1,8 @@
 // Ofertas MULTIPRODUCTO (plan DIC 26, fase 6a, proceso 3.3), contra el CLON. Lo que se afirma, en
 // orden (modo serie):
 //
-//   1. Alta ASISTIDA con tres productos («Afegir un altre producte» dos veces): nacen TRES ofertas
+//   1. Alta ASISTIDA con tres productos («Diversos productes», que trae una fila vacía, y
+//      «Afegir un altre producte» una vez): nacen TRES ofertas
 //      con el mismo `disponibilitat_id`, cada una con su `E-…`; el detalle de la primera enseña el
 //      bloque «Disponibilitat multiproducte» con las hermanas (enlaces) y el mensaje único con el
 //      enlace `/receptor/mercat?disponibilitat=<id>`, y el envío a entidades por el grupo.
@@ -113,7 +114,13 @@ test('1. alta assistida amb tres productes: tres ofertes, un grup, el bloc i el 
   await expect(form).toBeVisible({ timeout: 30_000 })
   await expect(form.locator('#of-kg')).toHaveValue('120')
 
-  await afegeix(form, 0, 'Pebrot', '80')
+  // «Diversos productes» (30-11-2026): el aviso y una fila vacía ya a la vista, sin buscar el botón.
+  await dlg.getByTestId('dnoa-tipus-diversos').click()
+  await expect(dlg.getByTestId('dnoa-tipus-diversos')).toHaveAttribute('aria-checked', 'true')
+  await expect(form.getByTestId('avis-multiproducte')).toBeVisible()
+  await expect(form.getByTestId('fila-producte')).toHaveCount(1)
+  await triaCercador(form.locator('#of-mp-0-producte'), 'Pebrot', 'Pebrot')
+  await form.locator('#of-mp-0-kg').fill('80')
   await afegeix(form, 1, 'Albergínia', '45')
   await expect(form.getByTestId('fila-producte')).toHaveCount(2)
   // Repetir el primero no se puede: se marca la fila y no se publica.
@@ -218,6 +225,10 @@ test('4. un sol producte: com sempre, sense grup', async ({ page }) => {
   await triaCercador(dlg.locator('#dnoa-productor'), sql(`select coalesce(empresa, name) from productores where id = '${prod}'`), prod)
   const form = dlg.getByTestId('formulari-oferta')
   await expect(form).toBeVisible({ timeout: 30_000 })
+  // «Un producte» es lo de siempre: sin aviso ni filas hasta que se pide una.
+  await expect(dlg.getByTestId('dnoa-tipus-un')).toHaveAttribute('aria-checked', 'true')
+  await expect(form.getByTestId('avis-multiproducte')).toHaveCount(0)
+  await expect(form.getByTestId('fila-producte')).toHaveCount(0)
   // Una fila añadida y dejada en blanco no cuenta.
   await form.getByTestId('afegeix-producte').click()
   await dlg.getByRole('button', { name: /^Publicar oferta$/ }).click()

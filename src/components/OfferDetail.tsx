@@ -59,6 +59,7 @@ import { SelectorFotos } from './FotosOferta'
 import { fixaFotos } from '../lib/fotos'
 import ValorCanalitzacio from './ValorCanalitzacio'
 import DialegRegistraRecollida from './equip/DialegRegistraRecollida'
+import AlbaransRecollida from './equip/AlbaransRecollida'
 import DocumentsCanalitzacio from './DocumentsCanalitzacio'
 import { esVendaOMaquila, recDe, recDeLOferta, recHeretat, sortidaDe } from '../lib/albaransRecollida'
 import { Button } from '@/components/ui/button'
@@ -123,6 +124,85 @@ function aprovacioClases(a: string): string {
 /** Kilos con separador de miles: `ca-ES` agrupa también los de cuatro cifras. */
 function kgCa(n: number): string {
   return n.toLocaleString('ca-ES', { maximumFractionDigits: 2 })
+}
+
+/**
+ * Una respuesta de entidad en «Seguiment de canalitzacions» (reunión del 30-11-2026): qué dijo,
+ * cuántos kilos y cuándo, y lo que se puede hacer con ella. Va fuera de `OfferDetail` (§7: ningún
+ * componente dentro de otro) y la pintan las tres listas: pendientes, sin respuesta y resueltas.
+ */
+function FilaResposta({
+  r, oferta, mods, faltan, potAprovar, ofertaOberta, onAssigna, onFet,
+}: {
+  r: RespuestaConEntidad
+  oferta: Excedente
+  mods: readonly string[]
+  faltan: number
+  potAprovar: boolean
+  ofertaOberta: boolean
+  /** Sin respuesta todavía: lleva a «Assigna l'oferta» con la entidad elegida. */
+  onAssigna: (entitatId: string) => void
+  onFet: () => void
+}) {
+  const { t } = useT()
+  const nombre = r.entidades?.nombre ?? r.telefono ?? '—'
+  const cuando = r.respondido_at ?? r.enviado_at
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-2.5 text-sm"
+      data-testid="od-resposta" data-estat={r.estado} data-aprovacio={r.aprovacio}>
+      <div className="flex min-w-0 flex-1 basis-64 items-center gap-2.5">
+        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${estadoRespuestaClases(r.estado)}`}>
+          {t(`od.rs_${r.estado}`)}
+        </span>
+        {r.estado === 'acceptada' && (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${aprovacioClases(r.aprovacio)}`}>
+            {t(`od.ap_${r.aprovacio}`)}
+          </span>
+        )}
+        <div className="min-w-0">
+          <div className="font-medium">{nombre}</div>
+          <div className="text-xs text-muted-foreground">
+            {t(`od.ch_${r.canal}`)} · {fechaCorta(cuando)}
+            {r.modalitat && mods.length > 1 ? ` · ${t(`od.mod_${r.modalitat}`)}` : ''}
+            {r.kg_solicitados != null ? ` · ${kgCa(Number(r.kg_solicitados))} ${t('od.rs_kg')}` : ''}
+            {r.preu_ofert != null ? ` · ${Number(r.preu_ofert).toLocaleString('ca-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${t('od.rs_preu')}` : ''}
+            {/* La fecha y la hora de recogida que propone la entidad. */}
+            {r.recollida_at ? ` · ${t('appr.recollida')}: ${fechaCorta(r.recollida_at)}` : ''}
+            {r.mensaje_respuesta ? ` · «${r.mensaje_respuesta}»` : ''}
+          </div>
+        </div>
+      </div>
+      {/* Sin respuesta todavía: la entidad lo dice por teléfono o por correo y el equipo lo
+          registra con el mismo formulario que el Mercat («Assigna l'oferta», arriba). */}
+      {r.estado === 'pendent' && r.entidad_id && ofertaOberta && (
+        <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8"
+          onClick={() => onAssigna(r.entidad_id!)}>
+          {t(potAprovar ? 'asg.b_assignar' : 'canalz.b_interes_assistit')}
+        </Button>
+      )}
+      {r.estado === 'acceptada' && r.aprovacio === 'pendent' && (
+        <FormulariAprovacio
+          resposta={r}
+          oferta={oferta}
+          faltan={faltan}
+          potAprovar={potAprovar}
+          idPrefix={`od-apr-${r.id}`}
+          entitat={nombre}
+          onFet={onFet}
+        />
+      )}
+      {/* Fase 5 de los puntos 4-6: el equipo propuso cambios y espera a la entidad. Se puede
+          aceptar en su nombre o retirar (rechazarla por ella, con motivo). */}
+      {r.estado === 'acceptada' && r.aprovacio === 'proposada' && (
+        <PropostaEsperant resposta={r} potAprovar={potAprovar} onFet={onFet} />
+      )}
+      {r.estado === 'acceptada' && r.aprovacio === 'rebutjada' && (
+        <span className="text-xs text-error">
+          {t('od.rejected_appr')}{r.motiu_aprovacio ? `: ${r.motiu_aprovacio}` : ''}
+        </span>
+      )}
+    </div>
+  )
 }
 
 export default function OfferDetail({ excedente, onBack }: Props) {
@@ -245,6 +325,8 @@ export default function OfferDetail({ excedente, onBack }: Props) {
   const [registrant, setRegistrant] = useState<{ id: string; entitat: string } | null>(null)
   // Los documentos propios de una venta o maquila (sin albarán), en su diálogo.
   const [docsDe, setDocsDe] = useState<{ id: string; entitat: string } | null>(null)
+  // Los albaranes ya numerados de una recogida SIN validar (modelo heredado, lote de una jornada).
+  const [albaransDe, setAlbaransDe] = useState<{ id: string; entitat: string } | null>(null)
 
   const recargarRespuestas = useCallback(async () => {
     const { data, error } = await supabase
@@ -691,6 +773,20 @@ export default function OfferDetail({ excedente, onBack }: Props) {
     if (exc.estado !== 'bloqueada' && nou?.estado === 'bloqueada') toast.success(t('od.now_blocked'))
   }
 
+  // «Seguiment de canalitzacions» (30-11-2026): cada respuesta en UNA lista. Las aprobadas no
+  // salen en ninguna: su canalización ya está debajo.
+  const pendents = respuestas.filter((r) =>
+    r.estado === 'acceptada' && (r.aprovacio === 'pendent' || r.aprovacio === 'proposada'))
+  const senseResposta = respuestas.filter((r) => r.estado === 'pendent')
+  const resoltes = respuestas.filter((r) =>
+    r.estado === 'rebutjada' || (r.estado === 'acceptada' && r.aprovacio === 'rebutjada'))
+  /** Lleva la vista, con suavidad, a una parte de la ficha (tras pintarse lo nuevo). */
+  const vesA = (id: string) => requestAnimationFrame(() => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+  /** «Assigna» desde una fila sin respuesta: el formulario de arriba, con la entidad elegida. */
+  const preparaAssignacio = (entitatId: string) => { setEntitatInteres(entitatId); vesA('od-interes') }
+
   const interessades = respuestas.filter((r) => r.estado === 'acceptada').length
   const perAprovar = respuestas.filter(
     (r) => r.estado === 'acceptada' && r.aprovacio === 'pendent',
@@ -841,7 +937,7 @@ export default function OfferDetail({ excedente, onBack }: Props) {
                 entitatInicial={entitatInteres}
                 potAprovar={potAprovar}
                 faltan={faltan}
-                onFet={() => { setEntitatInteres(''); void trasAprovacio() }}
+                onFet={() => { setEntitatInteres(''); void trasAprovacio().then(() => vesA(potAprovar ? 'od-canalitzacions' : 'od-pendents')) }}
               />
             </div>
           )}
@@ -865,6 +961,190 @@ export default function OfferDetail({ excedente, onBack }: Props) {
             <DialegEdicioOferta obert={editant} onObert={setEditant} oferta={exc}
               kgCanalitzats={canalizados} esEquip onFet={recargar} />
           )}
+        </CardContent>
+      </Card>
+
+      {/* «Seguiment de canalitzacions» (reunión del 30-11-2026): justo debajo de «Assigna
+          l'oferta», que es donde se asigna, para que el resultado se vea sin bajar. Dos listas y
+          cada registro en UNA: los intereses que esperan confirmación y las canalizaciones ya
+          asignadas (un interés aprobado ES su canalización y ya no sale arriba). Lo enviado sin
+          respuesta y lo rechazado, plegado. */}
+      <Card data-testid="od-seguiment">
+        <CardHeader>
+          <CardTitle className="text-base">{t('od.seguiment')}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <section id="od-pendents" className="scroll-mt-20 space-y-2" data-testid="od-interessos-pendents">
+            <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+              {t('od.pendents_title')}
+              {pendents.length > 0 && (
+                <span className="rounded-full bg-aviso-fondo px-2 py-0.5 text-xs font-medium text-aviso">{pendents.length}</span>
+              )}
+            </h3>
+            {/* Dos badges en la misma fila, uno de la entidad y otro del equipo: sin esta frase,
+                «acceptada» se lee como «ya está hecho» y no cuenta ningún kilo. */}
+            {pendents.length > 0 && <p className="text-xs text-muted-foreground">{t('od.acc_vs_apr')}</p>}
+            {respuestas.length === 0
+              ? <p className="text-sm text-muted-foreground">{t('od.resp_none')}</p>
+              : pendents.length === 0 && <p className="text-sm text-muted-foreground">{t('od.pendents_none')}</p>}
+            {pendents.map((r) => (
+              <FilaResposta key={r.id} r={r} oferta={exc} mods={mods} faltan={faltan} potAprovar={potAprovar}
+                ofertaOberta={ofertaOberta} onAssigna={preparaAssignacio} onFet={() => void trasAprovacio()} />
+            ))}
+            {senseResposta.length > 0 && (
+              <details data-testid="od-sense-resposta" className="rounded-lg border px-3 py-2">
+                <summary className="cursor-pointer text-sm text-muted-foreground">
+                  {t('od.sense_resposta', { n: senseResposta.length })}
+                </summary>
+                <div className="mt-2 space-y-2">
+                  {senseResposta.map((r) => (
+                    <FilaResposta key={r.id} r={r} oferta={exc} mods={mods} faltan={faltan} potAprovar={potAprovar}
+                      ofertaOberta={ofertaOberta} onAssigna={preparaAssignacio} onFet={() => void trasAprovacio()} />
+                  ))}
+                </div>
+              </details>
+            )}
+            {resoltes.length > 0 && (
+              <details data-testid="od-respostes-resoltes" className="rounded-lg border px-3 py-2">
+                <summary className="cursor-pointer text-sm text-muted-foreground">
+                  {t('od.resoltes', { n: resoltes.length })}
+                </summary>
+                <div className="mt-2 space-y-2">
+                  {resoltes.map((r) => (
+                    <FilaResposta key={r.id} r={r} oferta={exc} mods={mods} faltan={faltan} potAprovar={potAprovar}
+                      ofertaOberta={ofertaOberta} onAssigna={preparaAssignacio} onFet={() => void trasAprovacio()} />
+                  ))}
+                </div>
+              </details>
+            )}
+          </section>
+
+          <section id="od-canalitzacions" className="scroll-mt-20 space-y-3" data-testid="od-canalitzacions">
+            <h3 className="text-sm font-semibold">{t('od.channelings')}</h3>
+            {canalizaciones.length === 0 && <p className="text-sm text-muted-foreground">{t('od.none_yet')}</p>}
+            {canalizaciones.map((c) => {
+              const difiere = c.kg_reales != null && Number(c.kg_reales) !== Number(c.kg_confirmados)
+              // Una anulada se queda a la vista, tachada y con su motivo, pero no suma (arriba).
+              const anulada = c.estado === 'anulada'
+              // `canalizaciones` se lee con `*`: las fechas de la recogida ya vienen en la fila.
+              const fila = c as Canalizacion & DatesValidacio
+              // Los albaranes de cada recogida (su salida y su REC, o el REC heredado de la oferta
+              // si es del modelo viejo) viven DENTRO del botón «Albarans» (30-11-2026): ya no hay
+              // un enlace suelto por documento en la fila.
+              const sortida = albaraDe(c.id)
+              const rec = esVendaOMaquila(c.valorizacion) ? null : recDeCanal(c.id)
+              // Venta o maquila sin albarán: la recogida validada es el cierre, sin documento.
+              const senseAlbara = esVendaOMaquila(c.valorizacion) && !sortida
+              const validada = Boolean(fila.recollida_validada_at) || c.estado === 'conciliada'
+              const perValidar = !validada && estatValidacio(fila) === 'pendent_validacio'
+              // «Registrar la recollida»: viva y sin validar. Una espigolada de hoy se registra como
+              // cualquier donación (fase 3); solo un lote HEREDADO de una jornada (`espigolada_id`)
+              // no, porque sus salidas se emitieron desde la ficha del albarán (deuda 192).
+              const potRegistrar = !anulada && !validada && !exc.espigolada_id
+              // Sin validar pero con algún albarán ya numerado (modelo heredado o lote de una
+              // jornada): también se llega a él por «Albarans», en un diálogo solo con la lista.
+              const ambNumero = [sortida, rec].some((a) => a?.numero_completo)
+              return (
+                <div key={c.id} data-testid="od-canalitzacio"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b pb-2 text-sm">
+                  <span className={`font-medium ${anulada ? 'text-muted-foreground' : ''}`}>{nombrePorId(c.entidad_id)}</span>
+                  <span className={anulada ? 'text-muted-foreground line-through' : ''}>{kgCa(Number(c.kg_confirmados ?? 0))} kg</span>
+                  {anulada && (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{t('asg.anulada')}</span>
+                  )}
+                  {anulada && c.motiu_anulacio && (
+                    <span className="min-w-0 break-words text-xs text-muted-foreground">{c.motiu_anulacio}</span>
+                  )}
+                  {!anulada && c.data_hora_recollida && (
+                    <span className="text-xs text-muted-foreground">{t('appr.recollida')}: {fechaCorta(c.data_hora_recollida)}</span>
+                  )}
+                  {/* El estado de la recogida, en palabras: lo que antes contaban los dos albaranes. */}
+                  {!anulada && (
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${validada ? 'bg-exito-fondo text-exito' : perValidar ? 'bg-aviso-fondo text-aviso' : 'bg-muted text-muted-foreground'}`}
+                      data-testid="od-estat-recollida">
+                      {t(validada ? 'od.rc_validada' : perValidar ? 'od.rc_per_validar' : 'od.rc_pendent')}
+                    </span>
+                  )}
+                  {!anulada && <PreuAcordat c={fila} />}
+                  {/* Quién registró la recogida: la entidad desde su panel (nivel 2) o el equipo
+                      en su nombre (nivel 1). 20270610100100. */}
+                  {!anulada && fila.recollida_registrada_at && c.recollida_origen && (
+                    <span className="text-xs text-muted-foreground" data-testid="od-origen-recollida">
+                      {t(`rrec.origen_${c.recollida_origen}`)}
+                    </span>
+                  )}
+                  {/* Los kilos reales ya no se teclean aquí: los fija la recogida (registrada y
+                      validada) y la base protege la columna. Se enseñan, nada más. */}
+                  {c.kg_reales != null && (
+                    <span className={difiere ? 'text-aviso' : 'text-muted-foreground'}>
+                      {t('od.reals')} {kgCa(Number(c.kg_reales))} kg
+                    </span>
+                  )}
+                  {difiere && <span className="text-xs text-aviso">{t('od.differs')}</span>}
+                  {/* D2: el valor por kilo con su fuente, su mes y si es provisional. Solo las
+                      donaciones (las ventas y maquilas no van al certificado). */}
+                  {c.valorizacion === 'donacio' && <ValorCanalitzacio c={c} />}
+                  {!sortida && !anulada && !senseAlbara && (
+                    <span className="text-xs text-muted-foreground">{t('od.albara_pending')}</span>
+                  )}
+                  {/* Venta o maquila (fase 3): no hay albarán de Redestina. Lo que se enseña es el
+                      registro —kilos, cajas y precio— y los documentos propios que se adjunten. */}
+                  {senseAlbara && !anulada && (
+                    <span className="text-xs text-muted-foreground" data-testid="od-registre-venda">
+                      {validada
+                        ? t('od.venda_tancada', {
+                          kg: fmtKg(c.kg_conciliados ?? c.kg_reales ?? c.kg_confirmados),
+                          caixes: c.caixes_entregades != null ? String(c.caixes_entregades) : '—',
+                          preu: c.preu_acordat_kg != null ? fmtPreu(c.preu_acordat_kg) : '—',
+                        })
+                        : t('od.venda_sense_albara')}
+                    </span>
+                  )}
+                  {!anulada && (
+                    <div className="ml-auto flex flex-wrap items-center gap-1">
+                      {potRegistrar && (
+                        <BotoAmbMotiu size="sm" className="h-11 whitespace-normal md:h-8"
+                          variant={perValidar ? 'default' : 'outline'}
+                          disabled={!potAprovar}
+                          motiu={potAprovar ? undefined : t('recol.need_admin')}
+                          onClick={() => setRegistrant({ id: c.id, entitat: nombrePorId(c.entidad_id) })}>
+                          {t(perValidar ? 'rrec.as_btn_validar' : 'od.b_registrar_recollida')}
+                        </BotoAmbMotiu>
+                      )}
+                      {/* «Albarans»: validada, el diálogo de la recogida (ficha + ENT y REC con
+                          Veure, Descarrega, Comparteix y Edita); sin validar pero con número,
+                          solo la lista. */}
+                      {!senseAlbara && (validada || ambNumero) && (
+                        <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8"
+                          data-testid="od-albarans"
+                          onClick={() => (validada
+                            ? setRegistrant({ id: c.id, entitat: nombrePorId(c.entidad_id) })
+                            : setAlbaransDe({ id: c.id, entitat: nombrePorId(c.entidad_id) }))}>
+                          {t('od.b_albarans_recollida')}
+                        </Button>
+                      )}
+                      {senseAlbara && (
+                        <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8"
+                          onClick={() => setDocsDe({ id: c.id, entitat: nombrePorId(c.entidad_id) })}>
+                          {t('dcan.b_obre')}
+                        </Button>
+                      )}
+                      <AccionsAssignacio
+                        c={fila}
+                        estatsAlbarans={albarans
+                          .filter((a) => a.canalizacion_id === c.id && (a.tipo === 'ENT' || a.tipo === 'OPE'))
+                          .map((a) => a.estado)}
+                        kgMaxim={exc.kg_total}
+                        potAprovar={potAprovar}
+                        idPrefix={`od-asg-${c.id}`}
+                        onFet={() => void trasAprovacio()}
+                      />
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </section>
         </CardContent>
       </Card>
 
@@ -1121,211 +1401,6 @@ export default function OfferDetail({ excedente, onBack }: Props) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('od.responses')}</CardTitle>
-          {/* Dos badges en la misma fila, uno de la entidad y otro del equipo: sin esta
-              frase, «acceptada» se lee como «ya está hecho» y no cuenta ningún kilo. */}
-          <p className="mt-1 text-sm text-muted-foreground">{t('od.acc_vs_apr')}</p>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {respuestas.length === 0 && <p className="text-sm text-muted-foreground">{t('od.resp_none')}</p>}
-          {respuestas.map((r) => {
-            const nombre = r.entidades?.nombre ?? r.telefono ?? '—'
-            const cuando = r.respondido_at ?? r.enviado_at
-            return (
-              <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-2.5 text-sm">
-                <div className="flex min-w-0 flex-1 basis-64 items-center gap-2.5">
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${estadoRespuestaClases(r.estado)}`}>
-                    {t(`od.rs_${r.estado}`)}
-                  </span>
-                  {r.estado === 'acceptada' && (
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${aprovacioClases(r.aprovacio)}`}>
-                      {t(`od.ap_${r.aprovacio}`)}
-                    </span>
-                  )}
-                  <div>
-                    <div className="font-medium">{nombre}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {t(`od.ch_${r.canal}`)} · {fechaCorta(cuando)}
-                      {r.modalitat && mods.length > 1 ? ` · ${t(`od.mod_${r.modalitat}`)}` : ''}
-                      {r.kg_solicitados != null ? ` · ${kgCa(Number(r.kg_solicitados))} ${t('od.rs_kg')}` : ''}
-                      {r.preu_ofert != null ? ` · ${Number(r.preu_ofert).toLocaleString('ca-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${t('od.rs_preu')}` : ''}
-                      {r.mensaje_respuesta ? ` · «${r.mensaje_respuesta}»` : ''}
-                    </div>
-                  </div>
-                </div>
-                {/* Sin respuesta todavía: la entidad lo dice por teléfono o por correo y el
-                    equipo lo registra con el mismo formulario que el Mercat (abajo). Antes
-                    aquí se marcaba «acceptada» a pelo, sin kilos ni modalidad ni hora. */}
-                {r.estado === 'pendent' && r.entidad_id && ofertaOberta && (
-                  <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8"
-                    onClick={() => {
-                      setEntitatInteres(r.entidad_id!)
-                      document.getElementById('od-interes')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                    }}>
-                    {t(potAprovar ? 'asg.b_assignar' : 'canalz.b_interes_assistit')}
-                  </Button>
-                )}
-                {r.estado === 'acceptada' && r.aprovacio === 'pendent' && (
-                  <FormulariAprovacio
-                    resposta={r}
-                    oferta={exc}
-                    faltan={faltan}
-                    potAprovar={potAprovar}
-                    idPrefix={`od-apr-${r.id}`}
-                    entitat={nombre}
-                    onFet={() => void trasAprovacio()}
-                  />
-                )}
-                {/* Fase 5 de los puntos 4-6: el equipo propuso cambios y espera a la entidad. Se
-                    puede aceptar en su nombre o retirar (rechazarla por ella, con motivo). */}
-                {r.estado === 'acceptada' && r.aprovacio === 'proposada' && (
-                  <PropostaEsperant resposta={r} potAprovar={potAprovar} onFet={() => void trasAprovacio()} />
-                )}
-                {r.estado === 'acceptada' && r.aprovacio === 'aprovada' && (
-                  <span className="text-xs font-medium text-primary">{t('od.approved_kg', { n: kgCa(Number(r.kg_aprovats ?? r.kg_solicitados ?? 0)) })}</span>
-                )}
-                {r.estado === 'acceptada' && r.aprovacio === 'rebutjada' && (
-                  <span className="text-xs text-error">
-                    {t('od.rejected_appr')}{r.motiu_aprovacio ? `: ${r.motiu_aprovacio}` : ''}
-                  </span>
-                )}
-              </div>
-            )
-          })}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader><CardTitle className="text-base">{t('od.channelings')}</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          {canalizaciones.length === 0 && <p className="text-sm text-muted-foreground">{t('od.none_yet')}</p>}
-          {canalizaciones.map((c) => {
-            const difiere = c.kg_reales != null && Number(c.kg_reales) !== Number(c.kg_confirmados)
-            // Una anulada se queda a la vista, tachada y con su motivo, pero no suma (arriba).
-            const anulada = c.estado === 'anulada'
-            // `canalizaciones` se lee con `*`: las fechas de la recogida ya vienen en la fila.
-            const fila = c as Canalizacion & DatesValidacio
-            // Cada recogida enseña SU salida y SU REC (fase 3 de los puntos 4-6; el REC
-            // heredado de la oferta si es del modelo viejo).
-            const sortida = albaraDe(c.id)
-            const rec = esVendaOMaquila(c.valorizacion) ? null : recDeCanal(c.id)
-            // Venta o maquila sin albarán: la recogida validada es el cierre, sin documento.
-            const senseAlbara = esVendaOMaquila(c.valorizacion) && !sortida
-            const validada = Boolean(fila.recollida_validada_at) || c.estado === 'conciliada'
-            const perValidar = !validada && estatValidacio(fila) === 'pendent_validacio'
-            // «Registrar la recollida»: viva y sin validar. Una espigolada de hoy se registra como
-            // cualquier donación (fase 3); solo un lote HEREDADO de una jornada (`espigolada_id`)
-            // no, porque sus salidas se emitieron desde la ficha del albarán (deuda 192).
-            const potRegistrar = !anulada && !validada && !exc.espigolada_id
-            return (
-              <div key={c.id} data-testid="od-canalitzacio"
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b pb-2 text-sm">
-                <span className={`font-medium ${anulada ? 'text-muted-foreground' : ''}`}>{nombrePorId(c.entidad_id)}</span>
-                <span className={anulada ? 'text-muted-foreground line-through' : ''}>{kgCa(Number(c.kg_confirmados ?? 0))} kg</span>
-                {anulada && (
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{t('asg.anulada')}</span>
-                )}
-                {anulada && c.motiu_anulacio && (
-                  <span className="min-w-0 break-words text-xs text-muted-foreground">{c.motiu_anulacio}</span>
-                )}
-                {!anulada && c.data_hora_recollida && (
-                  <span className="text-xs text-muted-foreground">{t('appr.recollida')}: {fechaCorta(c.data_hora_recollida)}</span>
-                )}
-                {!anulada && <PreuAcordat c={fila} />}
-                {/* Quién registró la recogida: la entidad desde su panel (nivel 2) o el equipo
-                    en su nombre (nivel 1). 20270610100100. */}
-                {!anulada && fila.recollida_registrada_at && c.recollida_origen && (
-                  <span className="text-xs text-muted-foreground" data-testid="od-origen-recollida">
-                    {t(`rrec.origen_${c.recollida_origen}`)}
-                  </span>
-                )}
-                {/* Los kilos reales ya no se teclean aquí: los fija la recogida (registrada y
-                    validada) y la base protege la columna. Se enseñan, nada más. */}
-                {c.kg_reales != null && (
-                  <span className={difiere ? 'text-aviso' : 'text-muted-foreground'}>
-                    {t('od.reals')} {kgCa(Number(c.kg_reales))} kg
-                  </span>
-                )}
-                {difiere && <span className="text-xs text-aviso">{t('od.differs')}</span>}
-                {/* D2: el valor por kilo con su fuente, su mes y si es provisional. Solo las
-                    donaciones (las ventas y maquilas no van al certificado). */}
-                {c.valorizacion === 'donacio' && <ValorCanalitzacio c={c} />}
-                {/* El albarán ya no es un texto que compone el panel con marcadores y sin
-                    número: es una fila numerada de `albaranes` con su PDF. Aquí solo se
-                    enlaza (checkpoint §12.4 y deuda 40, cerradas). La salida y su REC. */}
-                {sortida && (
-                  <Button asChild variant="outline" size="sm" className="h-11 md:h-8">
-                    <Link to={`/equip/albarans/${sortida.id}`} data-testid="od-albara-sortida">
-                      {sortida.numero_completo ?? t(`arec.tipus_${sortida.tipo}`)}
-                    </Link>
-                  </Button>
-                )}
-                {rec && (
-                  <Button asChild variant="outline" size="sm" className="h-11 md:h-8">
-                    <Link to={`/equip/albarans/${rec.id}`} data-testid="od-albara-rec">
-                      {rec.numero_completo ?? t('od.albara_rec')}
-                    </Link>
-                  </Button>
-                )}
-                {!sortida && !anulada && !senseAlbara && (
-                  <span className="text-xs text-muted-foreground">{t('od.albara_pending')}</span>
-                )}
-                {/* Venta o maquila (fase 3): no hay albarán de Redestina. Lo que se enseña es el
-                    registro —kilos, cajas y precio— y los documentos propios que se adjunten. */}
-                {senseAlbara && !anulada && (
-                  <span className="text-xs text-muted-foreground" data-testid="od-registre-venda">
-                    {validada
-                      ? t('od.venda_tancada', {
-                        kg: fmtKg(c.kg_conciliados ?? c.kg_reales ?? c.kg_confirmados),
-                        caixes: c.caixes_entregades != null ? String(c.caixes_entregades) : '—',
-                        preu: c.preu_acordat_kg != null ? fmtPreu(c.preu_acordat_kg) : '—',
-                      })
-                      : t('od.venda_sense_albara')}
-                  </span>
-                )}
-                {!anulada && (
-                  <div className="ml-auto flex flex-wrap items-center gap-1">
-                    {potRegistrar && (
-                      <BotoAmbMotiu size="sm" className="h-11 whitespace-normal md:h-8"
-                        variant={perValidar ? 'default' : 'outline'}
-                        disabled={!potAprovar}
-                        motiu={potAprovar ? undefined : t('recol.need_admin')}
-                        onClick={() => setRegistrant({ id: c.id, entitat: nombrePorId(c.entidad_id) })}>
-                        {t(perValidar ? 'rrec.as_btn_validar' : 'od.b_registrar_recollida')}
-                      </BotoAmbMotiu>
-                    )}
-                    {validada && !senseAlbara && (
-                      <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8"
-                        onClick={() => setRegistrant({ id: c.id, entitat: nombrePorId(c.entidad_id) })}>
-                        {t('od.b_albarans_recollida')}
-                      </Button>
-                    )}
-                    {senseAlbara && (
-                      <Button size="sm" variant="outline" className="h-11 whitespace-normal md:h-8"
-                        onClick={() => setDocsDe({ id: c.id, entitat: nombrePorId(c.entidad_id) })}>
-                        {t('dcan.b_obre')}
-                      </Button>
-                    )}
-                    <AccionsAssignacio
-                      c={fila}
-                      estatsAlbarans={albarans
-                        .filter((a) => a.canalizacion_id === c.id && (a.tipo === 'ENT' || a.tipo === 'OPE'))
-                        .map((a) => a.estado)}
-                      kgMaxim={exc.kg_total}
-                      potAprovar={potAprovar}
-                      idPrefix={`od-asg-${c.id}`}
-                      onFet={() => void trasAprovacio()}
-                    />
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </CardContent>
-      </Card>
-
       {/* El certificado de donación de ESTA oferta (05-11-2026): solo el super_admin, y solo
           si la oferta es de donación. La guarda de verdad está en las RPC. */}
       {ctx?.esSuperAdmin && exc.productor_id && mods.includes('donacio') && (
@@ -1379,6 +1454,16 @@ export default function OfferDetail({ excedente, onBack }: Props) {
         onTancar={() => { setRegistrant(null); if (accioUrl) tancaEnllac() }}
         onFet={() => { void recargar(); void refrescaComptadors() }}
       />
+
+      <Dialog open={albaransDe !== null} onOpenChange={(o) => { if (!o) setAlbaransDe(null) }}>
+        <DialogContent className="max-h-[88dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{t('arec.title')}</DialogTitle>
+            <DialogDescription>{albaransDe?.entitat ?? ''}</DialogDescription>
+          </DialogHeader>
+          {albaransDe && <AlbaransRecollida canalitzacio={albaransDe.id} excedentId={exc.id} />}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={docsDe !== null} onOpenChange={(o) => { if (!o) setDocsDe(null) }}>
         <DialogContent className="max-h-[88dvh] overflow-y-auto">

@@ -105,6 +105,10 @@ de prueba que habilita el envío a la entidad (§8).
 `20260722130100_estado_cancelada.sql`). `modalitat` ∈ `donacio` · `venda` · `maquila`. **`preu_minim`**
 (numeric €/kg, `20260723130000_aceptacion_ofertas.sql`): preu mínim que fija el productor en el intake,
 solo en `venda`/`maquila`; sale en `texto_oferta` y la entidad lo confirma al aceptar (§5).
+**Cierre automático** (30-11-2026, `20270622100000`): con el 100 % de los kg con destino (canalizaciones no anuladas +
+`excedente_destins`, eliminación incluida) y nada abierto, la oferta pasa sola a `cerrada`; con algo abierto, a
+`bloqueada`. Una `no_colocada` solo avanza (nunca vuelve a `publicada`: el job la volvería a marcar); el trigger de
+conciliación también cierra una `publicada`. Deuda 220: `registrar_desti_final` no baja de estado.
 
 **`fotos`** (`text[]`, como mucho 3, `20270404100000`): rutas del bucket `fotos-ofertes`; la
 primera es la principal. Llegan en el alta (`crear-oferta`, que valida que son de la carpeta de

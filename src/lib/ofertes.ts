@@ -8,6 +8,7 @@
 import { supabase, supabaseUrl } from './supabase'
 import type { Canalizacion, Excedente, OfertaRespuesta } from '../types'
 import { CODIS_DESTI } from './destiFinal'
+import { perLots } from './lots'
 
 export type TipoCampo = 'familia' | 'producte' | 'text' | 'numero' | 'opcions' | 'ubicacio' | 'causa' | 'dies'
 
@@ -492,13 +493,14 @@ export function carregaCatalegDestins(): Promise<DestiCataleg[]> {
 /** Los destinos externos ya registrados de unas ofertas (la RLS deja solo los propios). */
 export async function carregaDestins(excedenteIds: string[]): Promise<Resultat<DestiRegistrat[]>> {
   if (excedenteIds.length === 0) return { ok: true, data: [] }
-  const { data, error } = await supabase
+  // Por lotes (`lib/lots.ts`): la lista de una productora grande no cabe en una URL.
+  const { data, error } = await perLots(excedenteIds, (lot) => supabase
     .from('excedente_destins')
     .select('id, excedente_id, desti_codi, kg, receptor, data, origen')
-    .in('excedente_id', excedenteIds)
-    .order('created_at')
+    .in('excedente_id', lot)
+    .order('created_at'))
   if (error) return { ok: false, error: error.message }
-  return { ok: true, data: (data ?? []) as DestiRegistrat[] }
+  return { ok: true, data: data as DestiRegistrat[] }
 }
 
 /**

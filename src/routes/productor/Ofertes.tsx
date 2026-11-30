@@ -30,6 +30,7 @@ import { carregaPendents } from '../../lib/pendents'
 import { carregaDestins } from '../../lib/ofertes'
 import { carregaRecollidesPerValidar } from '../../lib/operacio'
 import { recDeLOferta } from '../../lib/albaransRecollida'
+import { perLots } from '../../lib/lots'
 import type { ProgresOferta } from '../../lib/progresOfertes'
 import {
   estatSimpleOferta, llegendaSimpleOferta, ofertaEnCurs, puntOferta,
@@ -54,6 +55,38 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
  * todas las ofertas, nunca una por oferta (§12.5).
  */
 interface RecResum { id: string; estado: EstadoAlbaran; numero: string | null; diesEsperant: number | null }
+
+/** Una fila de `v_albaranes_bandeja` tal como la pide la lista (solo REC). */
+interface FilaRecBandeja {
+  id: string; excedente_id: string | null; espigolada_id: string | null; canalizacion_id: string | null
+  estado: string; numero_completo: string | null; dias_esperando: number | null; emitido_at: string | null
+}
+
+/**
+ * Los REC de las ofertas (por `excedente_id`) y de sus jornadas heredadas (por `espigolada_id`),
+ * por lotes (`lib/lots.ts`): con cientos de ofertas, un solo `.or(…in…)` pasaba de 8 KB de URL.
+ * Sin repetidos y en el orden de antes (los emitidos más recientes primero, sin fecha delante).
+ */
+async function carregaRecsBandeja(ids: string[], espIds: string[]) {
+  // ⚠️ La lista de columnas en UN literal (§7).
+  const consulta = () => supabase.from('v_albaranes_bandeja')
+    .select('id, excedente_id, espigolada_id, canalizacion_id, estado, numero_completo, dias_esperando, emitido_at')
+    .eq('tipo', 'REC')
+  const [perOfertes, perJornades] = await Promise.all([
+    perLots(ids, (lot) => consulta().in('excedente_id', lot)),
+    perLots(espIds, (lot) => consulta().in('espigolada_id', lot)),
+  ])
+  const vistos = new Set<string>()
+  const data = ([...perOfertes.data, ...perJornades.data] as FilaRecBandeja[])
+    .filter((r) => (vistos.has(r.id) ? false : (vistos.add(r.id), true)))
+    .sort((a, b) => {
+      if (a.emitido_at === b.emitido_at) return 0
+      if (a.emitido_at == null) return -1
+      if (b.emitido_at == null) return 1
+      return a.emitido_at < b.emitido_at ? 1 : -1
+    })
+  return { data, error: perOfertes.error ?? perJornades.error }
+}
 
 /** Hook compartido por las dos pantallas: las ofertas de mi organización. */
 function useMevesOfertes(productorId: string | null) {
@@ -112,16 +145,14 @@ function useMevesOfertes(productorId: string | null) {
       ? [null, null, null, null, null, {}]
       : await Promise.all([
         // Sin las anuladas: es la misma cuenta que `desti_excedent()` en la base.
-        supabase.from('canalizaciones').select('id, excedente_id, kg_confirmados, estado')
-          .in('excedente_id', ids).neq('estado', 'anulada'),
+        // ⚠️ Por lotes (`lib/lots.ts`): con cientos de ofertas, un solo `.in()` pasaba de 8 KB
+        //    de URL y la pasarela lo cortaba (30-11-2026).
+        perLots(ids, (lot) => supabase.from('canalizaciones').select('id, excedente_id, kg_confirmados, estado')
+          .in('excedente_id', lot).neq('estado', 'anulada')),
         // El REC de una ESPIGOLADA no cuelga de la oferta sino de la jornada
         // (`espigolada_id`): sin buscarlo también por ahí, una oferta convertida y ya
         // conciliada se quedaba en «Espera el contacte de l'equip» (28-09-2026).
-        supabase.from('v_albaranes_bandeja')
-          .select('id, excedente_id, espigolada_id, canalizacion_id, estado, numero_completo, dias_esperando, emitido_at')
-          .eq('tipo', 'REC')
-          .or(`excedente_id.in.(${ids.join(',')})${espIds.length ? `,espigolada_id.in.(${espIds.join(',')})` : ''}`)
-          .order('emitido_at', { ascending: false, nullsFirst: true }),
+        carregaRecsBandeja(ids, espIds),
         carregaProgresOfertes(),
         // Lo que espera SU confirmación: sin esto, una oferta con el REC por confirmar salía
         // en la lista sin el ámbar de «et toca a tu», al revés que en el detalle.

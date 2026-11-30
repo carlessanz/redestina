@@ -295,8 +295,12 @@ export function puntOferta(fets: FetsOferta, rol: RolMira): PuntProces {
     return fes('publicada', 'validacio', 0, {}, rol === 'equip')
   }
 
-  // 2. El papel manda sobre el estado del excedente.
-  if (rec?.estado === 'conciliado') {
+  // 2. El papel manda sobre el estado del excedente… pero «Tancada» solo la dice una oferta
+  //    `cerrada` (reunión del 30-11-2026). Con el REC conciliado y la oferta todavía abierta
+  //    (kilos sin asignar o sin destino, o una recogida por validar), lo hecho está hecho y el
+  //    camino sigue: la etapa es la del reparto, con una variante `_rec` que dice qué falta.
+  const recConciliat = rec?.estado === 'conciliado'
+  if (recConciliat && fets.estado === 'cerrada') {
     return fes('tancada', null, 4, { kg: fets.kgCanalitzats }, false,
       rol === 'productor' ? '/productor/documents' : undefined)
   }
@@ -328,8 +332,10 @@ export function puntOferta(fets: FetsOferta, rol: RolMira): PuntProces {
   // 2bis. Sin REC todavía, pero alguna entidad ya ha registrado la recogida (17-10-2026): los
   // albaranes salen cuando un admin lo valida. Es la etapa «recollida» —el producto ya ha
   // salido— con su variante, y al equipo le toca validarla.
+  // Con el REC conciliado y la oferta abierta (un REC heredado que ya cerró la primera tanda)
+  // una recogida nueva por validar también es lo que toca.
   const perValidar = fets.nRecollidesPerValidar ?? 0
-  if (!rec && perValidar > 0) {
+  if ((!rec || recConciliat) && perValidar > 0) {
     return rol === 'productor'
       ? fes('recollida', 'validacio', 2, { n: perValidar }, false)
       : fes('recollida', 'validacio', 2, { n: perValidar }, true, '/equip/aprovacions#recollides')
@@ -343,6 +349,15 @@ export function puntOferta(fets: FetsOferta, rol: RolMira): PuntProces {
 
   if (fets.estado === 'parcial' || fets.estado === 'bloqueada') {
     const variant = fets.estado === 'bloqueada' ? 'coberta' : 'parcial'
+    // Las recogidas hechas ya están conciliadas, pero la oferta no se ha cerrado: se dice qué
+    // falta (kilos sin asignar, o recogidas y destinos por registrar) en vez de «Tancada».
+    if (recConciliat) {
+      const senseDesti = Math.max(0, fets.kgSenseDesti ?? falten)
+      if (variant === 'coberta') return fes('assignada', 'coberta_rec', 1, {}, rol === 'equip')
+      return rol === 'productor'
+        ? fes('assignada', 'parcial_rec', 1, { n: fets.kgCanalitzats, m: senseDesti }, false)
+        : fes('assignada', 'parcial_rec', 1, { kg: fets.kgCanalitzats, total: fets.kgTotal, m: senseDesti }, true)
+    }
     if (variant === 'coberta') {
       return rol === 'productor'
         ? fes('assignada', 'coberta', 1, {}, false)
