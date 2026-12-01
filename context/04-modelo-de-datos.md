@@ -2094,9 +2094,10 @@ La sección nueva del equipo lee **las mismas filas** de `notes_internes` que el
   `previsio_data` — los tres o ninguno— y, opcional, `previsio_ubicacio_id` (FK `productor_ubicaciones`, `set null`) o
   `previsio_ubicacio` (texto ≤ 200). Índices por `data` y parcial por `previsio_data`. 🔴 **No crea oferta** y, como toda
   nota interna, no sale por ningún canal.
-- Lectura global: interna `interaccions_base(…)` + `interaccions_llistat(p_vista pendents|historial|previsions, p_desde,
-  p_hasta, p_org, p_zona, p_tipus, p_responsable, p_producte, p_prev_desde, p_prev_hasta, p_estat, p_cerca, p_limit,
-  p_offset)` → `{total, files}` e `interaccions_opcions()` (responsables, productos, tipos). Solo `es_intern()`.
+- Lectura global: interna `interaccions_base(…)` + `interaccions_filtrades(p_vista pendents|historial|previsions,
+  p_filtres, p_ordre, p_limit, p_offset)` → `{total, files}` e `interaccions_facetes(p_vista, p_filtres)` (contrato en
+  `context/04bis`). Solo `es_intern()`. Las primeras, `interaccions_llistat`/`interaccions_opcions` (con filtros sueltos
+  `p_desde…p_cerca`), se borraron el 01-12-2026 (`20270627100500`, deuda 234).
 - Prueba con rollback: `scripts/sql/prova-interaccions.sql` (54 casos).
 
 ### Tipus d'operació y espigolada sin jornada (plan DIC 26, fase 3, `20270617100000`…`100300`, 25-11-2026)

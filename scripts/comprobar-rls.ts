@@ -1031,9 +1031,10 @@ const OPERACIO_REALITZADA_EQUIP: Check[] = [
 // `notes_internes`, con previsión de producto y resultado del seguimiento; lectura global solo
 // del equipo.
 //   · `interaccions_base` (la fila y los filtros) es interna: 42501 a toda sesión;
-//   · `interaccions_llistat` e `interaccions_opcions` ponen la guarda antes que la validación: un
-//     externo, 42501 aunque la vista sea inválida; el equipo, 22023 con argumentos inválidos
-//     (`vista_invalida`, `estat_invalid`, `tipus_invalid`, `limit_invalid`, `rang_invertit`).
+//   · el listado (`interaccions_filtrades`, que sustituyó a `interaccions_llistat`/`_opcions`,
+//     borradas el 01-12-2026, deuda 234) pone la guarda antes que la validación: el externo, en
+//     `FILTRES_UNIFICATS_EXTERN`; aquí, el equipo con los casos de siempre (22023 con argumentos
+//     inválidos: `estat_invalid`, `limit_invalid`, `rang_invertit`).
 //   · `afegir_nota_interna` con los cinco de previsión y `tancar_seguiment(p_id, p_resultat)`:
 //     con uuid inventado, 22023 (`organitzacio_inexistent`, `nota_inexistent`).
 //   · Devuelven `jsonb`, así que el «permitir» sale «ejecutada» con o sin notas: el
@@ -1043,22 +1044,16 @@ const INTERACCIONS_INTERNES: Check[] = [
 ];
 const INTERACCIONS_EXTERN: Check[] = [
   ...INTERACCIONS_INTERNES,
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "denegar", args: { p_vista: "historial" }, descripcion: "NO veu les interaccions (són de l'equip) (1.2)" },
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "denegar", args: { p_vista: "no_existeix" }, descripcion: "NO veu les interaccions: 42501 abans de validar la vista (1.2)" },
-  { tabla: "interaccions_opcions", op: "rpc", esperado: "denegar", args: {}, descripcion: "NO veu les opcions dels filtres d'interaccions (1.2)" },
   { tabla: "afegir_nota_interna", op: "rpc", esperado: "denegar", args: { p_org: "00000000-0000-0000-0000-000000000000", p_canal: "visita", p_text: "arnes", p_tipus: "prospeccio", p_previsio_producte: "TEST-ARNES-INEXISTENT", p_previsio_kg: 10, p_previsio_data: "2027-01-15", p_previsio_ubicacio_id: null, p_previsio_ubicacio: "Camp" }, descripcion: "NO registra interaccions amb previsió de producte (1.2)" },
   { tabla: "tancar_seguiment", op: "rpc", esperado: "denegar", args: { p_id: "00000000-0000-0000-0000-000000000000", p_resultat: "arnes" }, descripcion: "NO tanca seguiments amb resultat (1.2)" },
 ];
 const INTERACCIONS_EQUIP: Check[] = [
   ...INTERACCIONS_INTERNES,
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "permitir", args: { p_vista: "pendents", p_limit: 25, p_offset: 0 }, descripcion: "veu els seguiments pendents de tota la base (1.2)", requiereFixture: "alguna nota interna amb proper pas" },
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "permitir", args: { p_vista: "historial" }, descripcion: "veu l'historial d'interaccions (1.2)", requiereFixture: "alguna nota interna" },
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "permitir", args: { p_vista: "previsions", p_prev_desde: "2026-01-01" }, descripcion: "veu les previsions de producte (1.2)", requiereFixture: "alguna nota interna amb previsió" },
-  { tabla: "interaccions_opcions", op: "rpc", esperado: "permitir", args: {}, descripcion: "veu les opcions dels filtres d'interaccions (1.2)", requiereFixture: "alguna nota interna" },
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "no_existeix" }, descripcion: "una vista desconeguda es 22023 (autoritza; vista_invalida) (1.2)" },
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "historial", p_estat: "no_existeix" }, descripcion: "un estat desconegut es 22023 (autoritza; estat_invalid) (1.2)" },
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "historial", p_limit: 0 }, descripcion: "un limit fora de rang es 22023 (autoritza; limit_invalid) (1.2)" },
-  { tabla: "interaccions_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "previsions", p_prev_desde: "2026-12-31", p_prev_hasta: "2026-01-01" }, descripcion: "un rang de previsió al revés es 22023 (autoritza; rang_invertit) (1.2)" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", args: { p_vista: "historial", p_filtres: {} }, descripcion: "veu l'historial d'interaccions (1.2)", requiereFixture: "alguna nota interna" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", args: { p_vista: "previsions", p_filtres: { prev_desde: "2026-01-01" } }, descripcion: "veu les previsions de producte (1.2)", requiereFixture: "alguna nota interna amb previsió" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "historial", p_filtres: { estat: ["no_existeix"] } }, descripcion: "un estat desconegut es 22023 (autoritza; estat_invalid) (1.2)" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "historial", p_filtres: {}, p_limit: 0 }, descripcion: "un limit fora de rang es 22023 (autoritza; limit_invalid) (1.2)" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "previsions", p_filtres: { prev_desde: "2026-12-31", prev_hasta: "2026-01-01" } }, descripcion: "un rang de previsió al revés es 22023 (autoritza; rang_invertit) (1.2)" },
   { tabla: "afegir_nota_interna", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_org: "00000000-0000-0000-0000-000000000000", p_canal: "visita", p_text: "arnes", p_tipus: "prospeccio", p_previsio_producte: "TEST-ARNES-INEXISTENT", p_previsio_kg: 10, p_previsio_data: "2027-01-15", p_previsio_ubicacio_id: null, p_previsio_ubicacio: "Camp" }, descripcion: "pot registrar una interacció amb previsió (autoritza; 22023 producte_desconegut) (1.2)" },
   { tabla: "afegir_nota_interna", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_org: "00000000-0000-0000-0000-000000000000", p_canal: "visita", p_text: "arnes", p_previsio_producte: "TEST-ARNES-INEXISTENT", p_previsio_kg: 10 }, descripcion: "una previsió incompleta es 22023 (autoritza; previsio_incompleta) (1.2)" },
   { tabla: "tancar_seguiment", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_id: "00000000-0000-0000-0000-000000000000", p_resultat: "arnes" }, descripcion: "pot tancar un seguiment amb resultat (autoritza; 22023 nota_inexistent) (1.2)" },

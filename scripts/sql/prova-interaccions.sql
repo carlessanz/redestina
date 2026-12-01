@@ -1,5 +1,7 @@
 -- Prueba de «Interaccions i seguiment» (proceso 1.2; 20270616100000 y 20270616100100). SOLO
--- CONTRA EL CLON.
+-- CONTRA EL CLON. Desde el 01-12-2026 (`20270627100500`, deuda 234) el listado se lee con
+-- `interaccions_filtrades`/`interaccions_facetes`: las viejas `interaccions_llistat`/`_opcions` ya
+-- no existen (su paridad con las nuevas la comprobó `prova-interaccions-filtres.sql` antes de borrarlas).
 --
 --   PGPASSWORD=postgres psql -h 127.0.0.1 -p 55322 -U postgres -d postgres -X \
 --     -v ON_ERROR_STOP=1 -f scripts/sql/prova-interaccions.sql
@@ -16,7 +18,7 @@
 --      previsión, rango de la interacción, organización, zona (comarca e INE) y búsqueda.
 --   3. `tancar_seguiment` con resultado → sale de `pendents`, sigue en `historial` con su
 --      resultado; repetir no pisa el resultado; uno cerrado sin resultado lo completa.
---   4. Errores de validación de `afegir_nota_interna` (previsión) y de `interaccions_llistat`.
+--   4. Errores de validación de `afegir_nota_interna` (previsión) y de `interaccions_filtrades`.
 --   5. Externos: 42501 en las RPC nuevas; `interaccions_base` no se ejecuta con sesión.
 --   6. Borrar el lugar deja `previsio_ubicacio_id` a null; la llamada vieja (sin previsión, tipo
 --      `seguiment`) sigue valiendo.
@@ -74,18 +76,28 @@ begin
 end;
 $$;
 
--- La llamada a interaccions_llistat como el equipo; devuelve el jsonb en texto.
-create function pg_temp.llista(p_user uuid, p_args text) returns jsonb
+-- La llamada a interaccions_filtrades como `p_user`; devuelve `{total, files}`.
+create function pg_temp.llista(p_user uuid, p_vista text, p_filtres jsonb,
+                               p_limit int default 25, p_offset int default 0) returns jsonb
 language plpgsql as $$
 declare r text;
 begin
-  r := pg_temp.com(p_user, 'select interaccions_llistat(' || p_args || ')::text');
+  r := pg_temp.com(p_user, format('select interaccions_filtrades(%L, %L::jsonb, null, %s, %s)::text',
+                                  p_vista, p_filtres, p_limit, p_offset));
   if r like 'ERR%' then
-    raise exception 'FALLA · interaccions_llistat(%) → %', p_args, r;
+    raise exception 'FALLA · interaccions_filtrades(%, %) → %', p_vista, p_filtres, r;
   end if;
   return r::jsonb;
 end;
 $$;
+
+-- Los filtros con la búsqueda de las notas de esta prueba y lo que se añada.
+create function pg_temp.f(p_extra jsonb default '{}') returns jsonb
+language sql as $$ select '{"cerca": "TEST-ARNES"}'::jsonb || p_extra $$;
+
+-- Hoy en Madrid más `n` días, como texto de fecha para los filtros.
+create function pg_temp.dia(n int) returns text
+language sql as $$ select ((now() at time zone 'Europe/Madrid')::date + n)::text $$;
 
 -- ¿Está la nota en la página?
 create function pg_temp.hi_es(p_res jsonb, p_id text) returns boolean
@@ -152,19 +164,19 @@ select pg_temp.com(:'u_equip', format($q$
 \gset
 select pg_temp.ok(:'n3' not like 'ERR%', 'una interacción con el próximo paso vencido y lugar en texto libre');
 
-select pg_temp.llista(:'u_equip', $$p_vista => 'pendents', p_cerca => 'TEST-ARNES'$$)::text as r_pend \gset
+select pg_temp.llista(:'u_equip', 'pendents', pg_temp.f())::text as r_pend \gset
 select pg_temp.ok(pg_temp.hi_es(:'r_pend', :'n1') and pg_temp.hi_es(:'r_pend', :'n3')
                   and not pg_temp.hi_es(:'r_pend', :'n2'),
                   'pendents: las dos con próximo paso, no la que no tiene');
 select pg_temp.ok((:'r_pend'::jsonb->'files'->0->>'id') = :'n3', 'pendents: lo vencido primero (propera_data asc)');
 
-select pg_temp.llista(:'u_equip', $$p_vista => 'previsions', p_cerca => 'TEST-ARNES'$$)::text as r_prev \gset
+select pg_temp.llista(:'u_equip', 'previsions', pg_temp.f())::text as r_prev \gset
 select pg_temp.ok(pg_temp.hi_es(:'r_prev', :'n1') and pg_temp.hi_es(:'r_prev', :'n3')
                   and not pg_temp.hi_es(:'r_prev', :'n2')
                   and (:'r_prev'::jsonb->'files'->0->>'id') = :'n1',
                   'previsions: las dos con previsión, por fecha prevista asc');
 
-select pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES'$$)::text as r_hist \gset
+select pg_temp.llista(:'u_equip', 'historial', pg_temp.f())::text as r_hist \gset
 select pg_temp.ok((:'r_hist'::jsonb->>'total')::int = 3, 'historial: las tres');
 
 select f as fila1 from jsonb_array_elements(:'r_prev'::jsonb->'files') f where f->>'id' = :'n1' \gset
@@ -187,65 +199,62 @@ select pg_temp.ok(:'lloc3' = 'Camp de la riera', 'el lugar en texto libre sale c
 -- 2. Filtros
 -- ---------------------------------------------------------------------------
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_tipus => 'captacio'$$)->>'total')::int = 1,
+  (pg_temp.llista(:'u_equip', 'historial', pg_temp.f('{"tipus": ["captacio"]}'))->>'total')::int = 1,
   'filtro tipus');
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', format($$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_responsable => %L$$, :'u_super'))->>'total')::int = 1,
+  (pg_temp.llista(:'u_equip', 'historial', pg_temp.f(jsonb_build_object('responsable', jsonb_build_array(:'u_super'))))->>'total')::int = 1,
   'filtro responsable (el de la primera; las otras, el autor)');
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', format($$p_vista => 'previsions', p_cerca => 'TEST-ARNES', p_producte => %L$$, :'prod2'))->>'total')::int = 1,
+  (pg_temp.llista(:'u_equip', 'previsions', pg_temp.f(jsonb_build_object('producte', jsonb_build_array(:'prod2'))))->>'total')::int = 1,
   'filtro producto');
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_estat => 'pendent'$$)->>'total')::int = 2
-  and (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_estat => 'vencut'$$)->>'total')::int = 1
-  and (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_estat => 'sense'$$)->>'total')::int = 1
-  and (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_estat => 'fet'$$)->>'total')::int = 0,
+  (pg_temp.llista(:'u_equip', 'historial', pg_temp.f('{"estat": ["pendent", "vencut"]}'))->>'total')::int = 2
+  and (pg_temp.llista(:'u_equip', 'historial', pg_temp.f('{"estat": ["vencut"]}'))->>'total')::int = 1
+  and (pg_temp.llista(:'u_equip', 'historial', pg_temp.f('{"estat": ["sense"]}'))->>'total')::int = 1
+  and (pg_temp.llista(:'u_equip', 'historial', pg_temp.f('{"estat": ["fet"]}'))->>'total')::int = 0,
   'filtro estat: pendent (incluye vencidos) 2, vencut 1, sense 1, fet 0');
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', $$p_vista => 'previsions', p_cerca => 'TEST-ARNES',
-     p_prev_desde => (now() at time zone 'Europe/Madrid')::date + 10,
-     p_prev_hasta => (now() at time zone 'Europe/Madrid')::date + 30$$)->>'total')::int = 1,
+  (pg_temp.llista(:'u_equip', 'previsions', pg_temp.f(jsonb_build_object('prev_desde', pg_temp.dia(10), 'prev_hasta', pg_temp.dia(30))))->>'total')::int = 1,
   'filtro rango de previsión');
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES',
-     p_desde => (now() at time zone 'Europe/Madrid')::date - 5,
-     p_hasta => (now() at time zone 'Europe/Madrid')::date$$)->>'total')::int = 3
-  and (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES',
-     p_hasta => (now() at time zone 'Europe/Madrid')::date - 1$$)->>'total')::int = 0,
+  (pg_temp.llista(:'u_equip', 'historial', pg_temp.f(jsonb_build_object('desde', pg_temp.dia(-5), 'hasta', pg_temp.dia(0))))->>'total')::int = 3
+  and (pg_temp.llista(:'u_equip', 'historial', pg_temp.f(jsonb_build_object('hasta', pg_temp.dia(-1))))->>'total')::int = 0,
   'filtro período de la interacción');
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', format($$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_org => %L$$, :'org2'))->>'total')::int = 2,
+  (pg_temp.llista(:'u_equip', 'historial', pg_temp.f(jsonb_build_object('entitat', jsonb_build_array(:'org2'))))->>'total')::int = 2,
   'filtro organización');
 select pg_temp.ok(:'comarca1' = ''
-  or (pg_temp.llista(:'u_equip', format($$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_zona => %L, p_org => %L$$, :'comarca1', :'org1'))->>'total')::int = 1,
-  'filtro zona (comarca)');
+  or (pg_temp.llista(:'u_equip', 'historial', pg_temp.f(jsonb_build_object('comarca', jsonb_build_array(:'comarca1'), 'entitat', jsonb_build_array(:'org1'))))->>'total')::int = 1,
+  'filtro comarca');
 select pg_temp.ok(:'ine1' = ''
-  or (pg_temp.llista(:'u_equip', format($$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_zona => %L, p_org => %L$$, :'ine1', :'org1'))->>'total')::int = 1,
-  'filtro zona (código INE del municipio)');
+  or (pg_temp.llista(:'u_equip', 'historial', pg_temp.f(jsonb_build_object('municipi', jsonb_build_array(:'ine1'), 'entitat', jsonb_build_array(:'org1'))))->>'total')::int = 1,
+  'filtro municipi (código INE)');
 select pg_temp.ok(
-  pg_temp.hi_es(pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'CONFIRMAR LA COLLITA'$$), :'n1')
-  and pg_temp.hi_es(pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'riera'$$), :'n3'),
+  pg_temp.hi_es(pg_temp.llista(:'u_equip', 'historial', '{"cerca": "CONFIRMAR LA COLLITA"}'), :'n1')
+  and pg_temp.hi_es(pg_temp.llista(:'u_equip', 'historial', '{"cerca": "riera"}'), :'n3'),
   'búsqueda en el próximo paso (sin mayúsculas) y en el lugar');
 select pg_temp.ok(
-  (pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_limit => 1, p_offset => 1$$)->>'total')::int = 3
-  and jsonb_array_length(pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_limit => 1, p_offset => 1$$)->'files') = 1,
+  (pg_temp.llista(:'u_equip', 'historial', pg_temp.f(), 1, 1)->>'total')::int = 3
+  and jsonb_array_length(pg_temp.llista(:'u_equip', 'historial', pg_temp.f(), 1, 1)->'files') = 1,
   'paginación: total de todo lo filtrado, una fila en la página');
 
-select pg_temp.com(:'u_equip', 'select interaccions_opcions()::text') as opc \gset
-select pg_temp.ok((:'opc'::jsonb->'productes') ? :'prod1' and (:'opc'::jsonb->'productes') ? :'prod2'
-                  and exists (select 1 from jsonb_array_elements(:'opc'::jsonb->'responsables') r where r->>'id' = :'u_super')
-                  and jsonb_typeof(:'opc'::jsonb->'zones') = 'array'
-                  and jsonb_typeof(:'opc'::jsonb->'municipis') = 'array',
-                  'interaccions_opcions: responsables, productos, zonas y municipios');
+select pg_temp.com(:'u_equip', $q$select interaccions_facetes('historial', '{"cerca": "TEST-ARNES"}')::text$q$) as opc \gset
+select pg_temp.ok(exists (select 1 from jsonb_array_elements(:'opc'::jsonb->'producte') o where o->>'valor' = :'prod1')
+                  and exists (select 1 from jsonb_array_elements(:'opc'::jsonb->'producte') o where o->>'valor' = :'prod2')
+                  and exists (select 1 from jsonb_array_elements(:'opc'::jsonb->'responsable') o where o->>'valor' = :'u_super')
+                  and jsonb_typeof(:'opc'::jsonb->'comarca') = 'array'
+                  and jsonb_typeof(:'opc'::jsonb->'municipi') = 'array'
+                  and (:'opc'::jsonb->'comptes'->>'historial')::int = 3,
+                  'interaccions_facetes: productos, responsables, comarcas, municipios y recuentos');
 
 -- ---------------------------------------------------------------------------
 -- 3. Cerrar con resultado
 -- ---------------------------------------------------------------------------
 select pg_temp.ok(pg_temp.com(:'u_equip', format($q$select (tancar_seguiment(%L, '  Confirmada per al dia 12  ')).resultat$q$, :'n1'))
                   = 'Confirmada per al dia 12', 'tancar_seguiment guarda el resultado (recortado)');
-select pg_temp.ok(not pg_temp.hi_es(pg_temp.llista(:'u_equip', $$p_vista => 'pendents', p_cerca => 'TEST-ARNES'$$), :'n1'),
+select pg_temp.ok(not pg_temp.hi_es(pg_temp.llista(:'u_equip', 'pendents', pg_temp.f()), :'n1'),
                   'cerrada: sale de pendents');
-select f as fila1b from jsonb_array_elements(pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES'$$)->'files') f
+select f as fila1b from jsonb_array_elements(pg_temp.llista(:'u_equip', 'historial', pg_temp.f())->'files') f
  where f->>'id' = :'n1' \gset
 select pg_temp.ok((:'fila1b'::jsonb->>'resultat') = 'Confirmada per al dia 12'
                   and (:'fila1b'::jsonb->>'estat_seguiment') = 'fet'
@@ -262,9 +271,9 @@ select pg_temp.ok(pg_temp.com(:'u_equip', format($q$select tancar_seguiment(%L, 
                   like 'ERR 22023 resultat_massa_llarg%', 'resultado > 1.000 → 22023 resultat_massa_llarg');
 select pg_temp.ok(pg_temp.com(:'u_equip', format($q$select tancar_seguiment(%L, 'x')::text$q$, :'n2'))
                   like 'ERR 22023 nota_sense_seguiment%', 'sin próximo paso → 22023 nota_sense_seguiment');
-select pg_temp.ok((pg_temp.llista(:'u_equip', $$p_vista => 'historial', p_cerca => 'TEST-ARNES', p_estat => 'fet'$$)->>'total')::int = 2,
+select pg_temp.ok((pg_temp.llista(:'u_equip', 'historial', pg_temp.f('{"estat": ["fet"]}'))->>'total')::int = 2,
                   'filtro estat fet tras cerrar');
-select pg_temp.ok(pg_temp.hi_es(pg_temp.llista(:'u_equip', $$p_vista => 'previsions', p_cerca => 'TEST-ARNES'$$), :'n1'),
+select pg_temp.ok(pg_temp.hi_es(pg_temp.llista(:'u_equip', 'previsions', pg_temp.f()), :'n1'),
                   'la previsión sigue en previsions aunque el seguimiento esté hecho');
 
 -- ---------------------------------------------------------------------------
@@ -293,27 +302,27 @@ select pg_temp.ok(pg_temp.com(:'u_equip', format($q$select afegir_nota_interna(p
 select pg_temp.ok(pg_temp.com(:'u_equip', format($q$select afegir_nota_interna(p_org => %L, p_canal => 'telefon', p_text => 'x',
                     p_tipus => 'no_existeix')::text$q$, :'org1'))
                   like 'ERR 22023 tipus_nota_desconegut%', 'tipo desconocido → tipus_nota_desconegut');
-select pg_temp.ok(pg_temp.com(:'u_equip', 'select interaccions_llistat(p_vista => ''totes'')::text') like 'ERR 22023 vista_invalida%',
+select pg_temp.ok(pg_temp.com(:'u_equip', $q$select interaccions_filtrades('totes', '{}')::text$q$) like 'ERR 22023 vista_invalida%',
                   'vista desconocida → vista_invalida');
-select pg_temp.ok(pg_temp.com(:'u_equip', 'select interaccions_llistat(p_vista => ''historial'', p_estat => ''x'')::text') like 'ERR 22023 estat_invalid%',
+select pg_temp.ok(pg_temp.com(:'u_equip', $q$select interaccions_filtrades('historial', '{"estat": ["x"]}')::text$q$) like 'ERR 22023 estat_invalid%',
                   'estado desconocido → estat_invalid');
-select pg_temp.ok(pg_temp.com(:'u_equip', 'select interaccions_llistat(p_vista => ''historial'', p_tipus => ''x'')::text') like 'ERR 22023 tipus_invalid%',
+select pg_temp.ok(pg_temp.com(:'u_equip', $q$select interaccions_filtrades('historial', '{"tipus": ["x"]}')::text$q$) like 'ERR 22023 tipus_invalid%',
                   'tipo de filtro desconocido → tipus_invalid');
-select pg_temp.ok(pg_temp.com(:'u_equip', 'select interaccions_llistat(p_vista => ''historial'', p_limit => 0)::text') like 'ERR 22023 limit_invalid%',
+select pg_temp.ok(pg_temp.com(:'u_equip', $q$select interaccions_filtrades('historial', '{}', null, 0, 0)::text$q$) like 'ERR 22023 limit_invalid%',
                   'limit 0 → limit_invalid');
-select pg_temp.ok(pg_temp.com(:'u_equip', 'select interaccions_llistat(p_vista => ''historial'', p_offset => -1)::text') like 'ERR 22023 offset_invalid%',
+select pg_temp.ok(pg_temp.com(:'u_equip', $q$select interaccions_filtrades('historial', '{}', null, 25, -1)::text$q$) like 'ERR 22023 offset_invalid%',
                   'offset negativo → offset_invalid');
-select pg_temp.ok(pg_temp.com(:'u_equip', 'select interaccions_llistat(p_vista => ''historial'', p_desde => ''2026-12-31'', p_hasta => ''2026-01-01'')::text') like 'ERR 22023 rang_invertit%'
-              and pg_temp.com(:'u_equip', 'select interaccions_llistat(p_vista => ''previsions'', p_prev_desde => ''2026-12-31'', p_prev_hasta => ''2026-01-01'')::text') like 'ERR 22023 rang_invertit%',
+select pg_temp.ok(pg_temp.com(:'u_equip', $q$select interaccions_filtrades('historial', '{"desde": "2026-12-31", "hasta": "2026-01-01"}')::text$q$) like 'ERR 22023 rang_invertit%'
+              and pg_temp.com(:'u_equip', $q$select interaccions_filtrades('previsions', '{"prev_desde": "2026-12-31", "prev_hasta": "2026-01-01"}')::text$q$) like 'ERR 22023 rang_invertit%',
                   'rangos invertidos → rang_invertit');
 
 -- ---------------------------------------------------------------------------
 -- 5. Externos y la interna
 -- ---------------------------------------------------------------------------
-select pg_temp.ok(pg_temp.com(:'u_extern', 'select interaccions_llistat(p_vista => ''totes'')::text') like 'ERR 42501%',
-                  'externo: interaccions_llistat → 42501 (antes que validar)');
-select pg_temp.ok(pg_temp.com(:'u_extern', 'select interaccions_opcions()::text') like 'ERR 42501%',
-                  'externo: interaccions_opcions → 42501');
+select pg_temp.ok(pg_temp.com(:'u_extern', $q$select interaccions_filtrades('totes', '{}')::text$q$) like 'ERR 42501%',
+                  'externo: interaccions_filtrades → 42501 (antes que validar)');
+select pg_temp.ok(pg_temp.com(:'u_extern', $q$select interaccions_facetes('historial', '{}')::text$q$) like 'ERR 42501%',
+                  'externo: interaccions_facetes → 42501');
 select pg_temp.ok(pg_temp.com(:'u_extern', format($q$select tancar_seguiment(%L, 'x')::text$q$, :'n2')) like 'ERR 42501%',
                   'externo: tancar_seguiment → 42501');
 select pg_temp.ok(pg_temp.com(:'u_extern', format($q$select afegir_nota_interna(p_org => %L, p_canal => 'telefon', p_text => 'x',

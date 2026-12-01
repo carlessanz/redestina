@@ -157,7 +157,7 @@ apuntarían a la nada. Un número retirado no se reutiliza jamás.
 
 ⚠️ **25-11-2026 (plan DIC 26, fase 5, `20270619100000`…`100300`): se abren de la 207 a la 212** (flecos de la operación registrada a posteriori): **104 vivas** y la siguiente es la 213.
 
-⚠️ **01-12-2026 (filtros unificados, `20270627100000`…`100400`): se cierra la 233 y se abren de la 234 a la 238** (RPC heredadas de interacciones, columnas que no caben, orden en memoria, hoja de filtros del Excel de sortides, filtros que faltan): **128 vivas** y la siguiente es la 239.
+⚠️ **01-12-2026 (filtros unificados, `20270627100000`…`100400`): se cierra la 233 y se abren de la 234 a la 238** (RPC heredadas de interacciones, columnas que no caben, orden en memoria, hoja de filtros del Excel de sortides, filtros que faltan); el mismo día se cierra la 234 (`20270627100500`): **127 vivas** y la siguiente es la 239.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fases 5-6, `20270626100000`): se abren de la 231 a la 233** (operació múltiple y restos de la interfaz de sortides): **124 vivas** y la siguiente es la 234.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 5, `20270625100000`): se abren de la 228 a la 230** (sortides): **121 vivas** y la siguiente es la 231.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 4, `20270624100000`): se abren de la 225 a la 227** (espigolades): **118 vivas** y la siguiente es la 228.
@@ -1094,9 +1094,10 @@ Las 131-135 y la 137 son **decisiones de producto o de política**, no defectos 
 233. ~~**A 1280 px con el panel de filtros abierto** no cabían todas las columnas de las sortides y `ui/sheet` decía «Close»~~
      **Cerrada el 01-12-2026**: el panel nace plegado (caben las 8 de siempre), `columnesVisibles` cuenta la flecha de orden
      y «Close» se traduce (`useTOpcional` en `ui/sheet` y `ui/dialog`).
-234. **`interaccions_llistat`, `interaccions_opcions` quedan como API heredada** (01-12-2026, `20270627100300`): el frontend
-     nuevo usa `interaccions_filtrades`/`interaccions_facetes`. `drop` cuando el publicado sea el nuevo (orden frontend →
-     `drop`, como la 172/179); `interaccions_base()` se queda (la usan las nuevas). Precio: poco.
+234. ~~**`interaccions_llistat`, `interaccions_opcions` quedan como API heredada** (01-12-2026, `20270627100300`)~~
+     **Cerrada el 01-12-2026** (`20270627100500`, tras publicar el frontend nuevo en `86dbb16`): borradas;
+     `interaccions_base()` se queda (de ella sale la fila de `interaccions_files()`). Las pruebas
+     `prova-interaccions.sql` y el arnés usan ya `interaccions_filtrades`/`interaccions_facetes`.
 235. **Columnas que no caben con el panel cerrado**: desde el 01-12 las tablas esconden columnas por el ancho de su
      CONTENEDOR (`@container`), no de la ventana. A 1280 px Envasos enseña 8 de 11 y Espigolades 8 de 10 (antes desbordaban
      y lo tapaba el `overflow-x-auto` de `ui/table`); a 1024 px, Preus esconde «Variació» y el Catàleg «Motiu». Se ordenan

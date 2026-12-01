@@ -2864,7 +2864,8 @@ y el E2E lo comprueba.
 
 Organitzacions → «Interaccions i seguiment» (`/equip/interaccions`, `RoleGuard intern`, `nav.interaccions`, icono
 `NotebookPen`, `barra: false`). Lee las MISMAS filas de `notes_internes` (sin copia) por `interaccions_llistat()` /
-`interaccions_opcions()`; el hilo sigue en la ficha (pestaña «Gestió interna», `NotesInternes`).
+`interaccions_opcions()` (desde el 01-12-2026, `interaccions_filtrades()`/`interaccions_facetes()`; las primeras se
+borraron en `20270627100500`); el hilo sigue en la ficha (pestaña «Gestió interna», `NotesInternes`).
 
 - Vistas (`?vista=`, la URL limpia es Pendents): **Pendents** (Data seguiment · Entitat · Tipus · Comentari = próximo paso
   · Fet; lo vencido en `aviso`), **Historial** (Data · Entitat · Tipus · Comentari · Responsable; debajo, el próximo paso

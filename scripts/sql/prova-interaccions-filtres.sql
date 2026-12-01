@@ -6,10 +6,10 @@
 --
 -- Fixture: 42 notas internas `TEST-ARNES` en cinco organizaciones (una sin comarca), con tipos,
 -- responsables, próximos pasos (vencidos, pendientes, hechos), previsiones y ubicaciones repartidos.
--- Casos: 1. paridad con `interaccions_llistat` (misma fila, mismo orden, mismo total) para los
--- filtros que ya existían; 2. columnas ordenables de cada vista en los dos sentidos; 3. facetas y
+-- Casos: 1. los filtros que ya existían (la paridad con `interaccions_llistat` se comprobó aquí hasta
+-- que se borró, 01-12-2026, `20270627100500`; ahora: cada filtro recorta y no queda vacío); 2. columnas ordenables de cada vista en los dos sentidos; 3. facetas y
 -- `comptes`; 4. comarca y municipio separados, null = sin valor; 5. errores en orden y 42501;
--- 6. auditoría (las funciones de hoy siguen intactas).
+-- 6. auditoría (y las viejas `interaccions_llistat`/`_opcions` ya no existen).
 
 \set QUIET on
 \set ON_ERROR_STOP on
@@ -53,45 +53,35 @@ select pg_temp.ok((public.interaccions_filtrades('historial', '{}', null, 1, 0)-
                   'fixture: 42 interaccions');
 
 -- ---------------------------------------------------------------------------
--- 1. Paridad con `interaccions_llistat` (filtros de hoy, por vista; página completa y paginada)
+-- 1. Los filtros de siempre (antes, paridad con `interaccions_llistat`; borrada el 01-12-2026)
 -- ---------------------------------------------------------------------------
-create temp table casos(f jsonb, old_sql text);
+create temp table casos(f jsonb);
 insert into casos values
-  ('{}', ''),
-  ('{"estat":["pendent","vencut"]}', ', p_estat => ''pendent'''),
-  ('{"estat":["vencut"]}', ', p_estat => ''vencut'''),
-  ('{"estat":["fet"]}', ', p_estat => ''fet'''),
-  ('{"estat":["sense"]}', ', p_estat => ''sense'''),
-  ('{"tipus":["captacio"]}', ', p_tipus => ''captacio'''),
-  (jsonb_build_object('responsable', jsonb_build_array((select u_super from ctx))),
-     format(', p_responsable => %L', (select u_super from ctx))),
-  (jsonb_build_object('entitat', jsonb_build_array((select id from orgs where n = 2))),
-     format(', p_org => %L', (select id from orgs where n = 2))),
-  (jsonb_build_object('comarca', jsonb_build_array('Pla d''Urgell')), format(', p_zona => %L', 'Pla d''Urgell')),
-  ('{"municipi":["08019"]}', ', p_zona => ''08019'''),
-  ('{"producte":["Carxofa"]}', ', p_producte => ''Carxofa'''),
-  (jsonb_build_object('desde', (now() - interval '20 days')::date, 'hasta', (now() - interval '5 days')::date),
-     format(', p_desde => %L, p_hasta => %L', (now() - interval '20 days')::date, (now() - interval '5 days')::date)),
-  (jsonb_build_object('prev_desde', (now() + interval '3 days')::date),
-     format(', p_prev_desde => %L', (now() + interval '3 days')::date)),
-  ('{"cerca":"APAT"}', ', p_cerca => ''APAT'''),
-  ('{"tipus":["operativa"],"cerca":"nota"}', ', p_tipus => ''operativa'', p_cerca => ''nota''');
+  ('{"estat":["pendent","vencut"]}'),
+  ('{"estat":["vencut"]}'),
+  ('{"estat":["fet"]}'),
+  ('{"estat":["sense"]}'),
+  ('{"tipus":["captacio"]}'),
+  (jsonb_build_object('responsable', jsonb_build_array((select u_super from ctx)))),
+  (jsonb_build_object('entitat', jsonb_build_array((select id from orgs where n = 2)))),
+  (jsonb_build_object('comarca', jsonb_build_array('Pla d''Urgell'))),
+  ('{"municipi":["08019"]}'),
+  ('{"producte":["Carxofa"]}'),
+  (jsonb_build_object('desde', (now() - interval '20 days')::date, 'hasta', (now() - interval '5 days')::date)),
+  (jsonb_build_object('prev_desde', (now() + interval '3 days')::date)),
+  ('{"cerca":"APAT"}'),
+  ('{"tipus":["operativa"],"cerca":"nota"}');
 
-create function pg_temp.igual(p_vista text, p_f jsonb, p_old text, p_lim int, p_off int) returns boolean
-language plpgsql as $$
-declare v_old jsonb;
-begin
-  execute format('select public.interaccions_llistat(p_vista => %L%s, p_limit => %s, p_offset => %s)',
-                 p_vista, p_old, p_lim, p_off) into v_old;
-  return v_old = public.interaccions_filtrades(p_vista, p_f, null, p_lim, p_off);
-end;
-$$;
-select pg_temp.ok((select bool_and(pg_temp.igual(v, c.f, c.old_sql, 1000, 0) and pg_temp.igual(v, c.f, c.old_sql, 7, 7))
+select pg_temp.ok((select bool_and((public.interaccions_filtrades('historial', c.f, null, 1, 0)->>'total')::int
+                                   between 1 and (public.interaccions_filtrades('historial', '{}', null, 1, 0)->>'total')::int - 1)
+                     from casos c),
+                  'cada joc de filtres de l''historial retalla i no queda buit (14 jocs)');
+select pg_temp.ok((select bool_and(public.interaccions_filtrades(v, c.f, null, 7, 7)->'files'
+                                   = (select coalesce(jsonb_agg(x order by o), '[]') from jsonb_array_elements(
+                                        public.interaccions_filtrades(v, c.f, null, 1000, 0)->'files') with ordinality t(x, o)
+                                       where o between 8 and 14))
                      from casos c cross join unnest(array['pendents', 'historial', 'previsions']) v),
-                  'paritat amb interaccions_llistat: 15 jocs de filtres x 3 vistes, sencer i paginat (mateixa fila i ordre)');
-select pg_temp.ok((select bool_and((public.interaccions_filtrades(v, c.f, null, 1, 0)->>'total')::int > 0)
-                     from casos c cross join unnest(array['historial']) v),
-                  'cap joc de filtres de la paritat es buit a l''historial (prova no trivial)');
+                  'paginat = tros del sencer, en les tres vistes (mateixa fila i ordre)');
 
 -- ---------------------------------------------------------------------------
 -- 2. Columnas ordenables de cada vista
@@ -225,14 +215,12 @@ select pg_temp.ok((select bool_and(not has_function_privilege('authenticated', f
 select pg_temp.ok((select bool_and(has_function_privilege('authenticated', f, 'EXECUTE')
                                    and not has_function_privilege('anon', f, 'EXECUTE'))
                      from unnest(array['public.interaccions_filtrades(text,jsonb,text,integer,integer)',
-                                       'public.interaccions_facetes(text,jsonb)',
-                                       'public.interaccions_llistat(text,date,date,uuid,text,text,uuid,text,date,date,text,text,integer,integer)',
-                                       'public.interaccions_opcions()']) f),
-                  'RPC noves i les de sempre: EXECUTE per a authenticated, mai per a anon');
-select pg_temp.ok((select count(*) = 1 from pg_proc where proname = 'interaccions_llistat')
-                  and (select count(*) = 1 from pg_proc where proname = 'interaccions_opcions')
-                  and (select count(*) = 1 from pg_proc where proname = 'interaccions_filtrades'),
-                  'una sola versio de cada RPC (les publicades, intactes)');
+                                       'public.interaccions_facetes(text,jsonb)']) f),
+                  'RPC: EXECUTE per a authenticated, mai per a anon');
+select pg_temp.ok((select count(*) = 0 from pg_proc where proname in ('interaccions_llistat', 'interaccions_opcions'))
+                  and (select count(*) = 1 from pg_proc where proname = 'interaccions_filtrades')
+                  and (select count(*) = 1 from pg_proc where proname = 'interaccions_base'),
+                  'les velles ja no hi son (deuda 234); una sola versio de la nova i la interna intacta');
 select pg_temp.ok((select count(*) = 0 from public.auditoria_funcions_obertes()), 'auditoria_funcions_obertes() en 0 files');
 
 \o

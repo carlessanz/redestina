@@ -249,7 +249,7 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
   `entrades_sortides`/`_resum` quedan para el frontend viejo (deuda 229).
 - **Filtros unificados (01-12, `20270627100000…100400`; `context/04bis`)**: mismo patrón (`*_files` con `falla`) y orden por
   columna `p_ordre = <col>_(asc|desc)` (interna `ordre_llistat`, `ordre_invalid`) en `sortides_llistat`, `envasos_seguiment`/
-  `_facetes`, `espigolades_llistat`/`_facetes`, `interaccions_filtrades`/`_facetes` (nuevas; las viejas, deuda 234) y
+  `_facetes`, `espigolades_llistat`/`_facetes`, `interaccions_filtrades`/`_facetes` (las viejas, borradas) y
   `ofertes_historic_llistat`/`_facetes`.
 - **Operació realitzada (3.7)**: `registrar_operacio_realitzada(…)` (`pot_aprovar`, con sesión): en un acto, oferta
   `origen='registre'` → asignación → recogida validada con la fecha real → destinos; ejercicio en curso, fuera de periodo
@@ -263,7 +263,7 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
   `crear_disponibilitat` (servidor), `ofertes_disponibilitat`, `manifestar_interes_multiple[_assistit]`, `assignar_directe_multiple`,
   `resoldre_sollicitud`, `registrar_recollida_multiple` (`no_recollit` anula) y `validar_recollides_sollicitud`.
 - **Interacciones (1.2)**: `afegir_nota_interna(…, previsión)`, `tancar_seguiment(p_id, p_resultat)`; lectura del equipo
-  `interaccions_llistat(p_vista, <12 filtros>, p_limit, p_offset)` → `{total, files}` e `interaccions_opcions()`.
+  `interaccions_filtrades(p_vista, p_filtres, p_ordre, p_limit, p_offset)` → `{total, files}` e `interaccions_facetes()`.
 - **Precios (D1-D2)** (lista y regla de propuesta en `context/04bis`): lectura del equipo, escritura `pot_aprovar`, fuentes
   super_admin; nadie escribe `preu_*` ni el coste de una conciliada o certificada (`42501`, `canalizaciones_protegeix_preu`).
 - **Naturalesa (A5)**: `fixar_naturalesa(p_org, p_naturalesa)` la deja **confirmada**; el equipo siempre, el titular solo
@@ -413,7 +413,7 @@ un alta manda el acceso por correo (`enviar-acceso`).
   `select`; **la lista de columnas de un `.select()` va en un solo literal**. `.in()` largo: `perLots()`.
 - Migraciones `AAAAMMDDHHMMSS_desc.sql`, nunca editar una aplicada; **su número es el del
   fichero** (`aplicar-migracion.ts` lo registra así; `apply_migration` del MCP no se usa).
-  Compatibles hacia atrás con el frontend publicado. Última: `20270627100400`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
+  Compatibles hacia atrás con el frontend publicado. Última: `20270627100500`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
 - **Una sola rama en git (`main`) y en Supabase** (branching desactivado: las Edge Functions
   **no se despliegan con el push**).
 - El CLI dentro del sandbox necesita `HOME` escribible y `api.supabase.com` permitido; `db push`
@@ -537,14 +537,14 @@ git config core.hooksPath .githooks            # una vez por clon
 altas y checklist de ficha; 10 **datos reales de la Fundación** en `parametros_documentales`
 (Configuració › Fundació); 11 textos legales; 12 casar `municipio_ine` de las ubicaciones; 13 a qué causa nueva van FC y GD.
 
-**Deuda abierta (128 vivas; siguiente: 239; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
+**Deuda abierta (127 vivas; siguiente: 239; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
 **138** · **143** · **146** · **149** · **151-156** · **157-164** (flecos de la firma) · **165-167** y **171** (importador) ·
 **169** (cambio de correo) · **170** · **172**/**179** (`drop` pendientes) · **173** · **181-189** · **191** · **192** (modelo
-heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases) · **225-227** (espigolades) · **228-230** (sortides) · **234-238** (filtros unificados) · **231-232** (operació múltiple). Decisión con precio nueva: **221** (enero).
+heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases) · **225-227** (espigolades) · **228-230** (sortides) · **235-238** (filtros unificados) · **231-232** (operació múltiple). Decisión con precio nueva: **221** (enero).
 Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 **133·134** (frenos), **137**, **141**, **148**. El resto (entradas 4–116), en §12bis.
 
-**§12bis** y **§12ter** (103 cerradas, indexadas) viven en `context/`.
+**§12bis** y **§12ter** (104 cerradas, indexadas) viven en `context/`.
 
 ## 13. Al terminar cualquier cambio
 
@@ -552,7 +552,7 @@ Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
    **Referencia: 2.845 de Vitest (132 ficheros, 1 saltada) + 65 de Deno.**
 2. `npm run build` si toca `src/`.
 3. `deno run -A scripts/comprobar-rls.ts` si toca datos, políticas o roles.
-   **Referencia: clon 3.078/3.078 y 43 sin datos (01-12); producción 3.025/3.025 y 96 (01-12).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
+   **Referencia: clon 3.044/3.044 y 56 sin datos (01-12); producción 3.025/3.025 y 96 (01-12).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
 4. E2E de lo tocado contra el clon (`tests/e2e/*.e2e.ts`; el circuito: `circuit-tomaquet`).
 5. Publicar con `/publicar` (base → funciones → frontend).
 6. Estilos solo con tokens; un token nuevo va a `tokens.json`, `index.css` y `preview.html`.

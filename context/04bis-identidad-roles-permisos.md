@@ -943,7 +943,7 @@ actualitzada_at}`, equipo) y la interna `signant_equip_actual()`. `emitir_albara
 | --- | --- | --- |
 | `afegir_nota_interna(p_org, p_canal, p_text, p_data, p_tipus, p_responsable, p_propera_accio, p_propera_data, p_previsio_producte, p_previsio_kg, p_previsio_data, p_previsio_ubicacio_id, p_previsio_ubicacio)` | `es_intern()` | drop + create; los argumentos nuevos con valor por defecto (las llamadas de 1F/1.5 siguen valiendo). `22023 previsio_incompleta`, `kg_invalid`, `producte_desconegut`, `previsio_ubicacio_massa_llarga` |
 | `tancar_seguiment(p_id, p_resultat)` | `es_intern()` | idempotente; `resultat_massa_llarg` |
-| `interaccions_llistat(…)` / `interaccions_opcions()` | `es_intern()` (externo `42501`) | solo lectura; la fila, en la interna `interaccions_base` (solo `service_role`) |
+| ~~`interaccions_llistat(…)` / `interaccions_opcions()`~~ | — | **borradas el 01-12-2026** (`20270627100500`, deuda 234): las sustituyen `interaccions_filtrades`/`interaccions_facetes` (más abajo); la fila sigue en la interna `interaccions_base` (solo `service_role`) |
 
 Arnés: externos denegados, equipo permitido (clon 2.508/2.508 y 41 sin datos).
 
@@ -1173,7 +1173,7 @@ Para el panel de filtros unificado (`context/06ter`), la ordenación por columna
 facetas encima. Interna común `ordre_llistat(p_ordre, p_columnes)` (lista blanca, sin SQL dinámico; `22023 ordre_invalid`).
 Todas `es_intern` (guarda antes de validar); internas sin `authenticated`. `envasos_seguiment` y `espigolades_llistat`:
 drop + create con `p_ordre` al final (el publicado llama por nombre, sin PGRST203); las de interacciones y el Històric de
-ofertas son NUEVAS (las viejas `interaccions_llistat`/`_opcions` se quedan para el frontend publicado: deuda 234). Pruebas
+ofertas son NUEVAS (las viejas `interaccions_llistat`/`_opcions` se quedaron para el frontend publicado hasta el `drop` de `20270627100500`, deuda 234). Pruebas
 `scripts/sql/prova-{sortides-ordre,envasos-facetes,espigolades-facetes,interaccions-filtres,ofertes-historic}.sql` (ayudantes en
 `prova-llistats-comu.sql`); paridad JSON idéntica con las versiones anteriores. Tras aplicar 100100 y 100200, `notify pgrst`.
 
@@ -1218,7 +1218,7 @@ Orden por vista: pendents `propera_data` (defecto asc), `entitat`, `tipus`; hist
 `tipus`, `responsable`; previsions `previsio_data` (defecto asc), `entitat`, `producte`, `kg`, `ubicacio`.
 **interaccions_facetes(p_vista, p_filtres)** → `{entitat, comarca, municipi, tipus, responsable, producte, estat,
 comptes: {pendents, historial, previsions}}` (facetas de la vista; `comptes` con todos los filtros: sustituye a las tres
-llamadas de hoy). Etiqueta de municipi = nombre. Las viejas `interaccions_llistat`/`_opcions` siguen (frontend publicado).
+llamadas de hoy). Etiqueta de municipi = nombre. Las viejas `interaccions_llistat`/`_opcions`, borradas (`20270627100500`).
 
 ## ofertes_historic_llistat(p_filtres = '{}', p_ordre = null, p_limit 1-1000 = 25, p_offset = 0) — NUEVA
 `{total, total_sense_filtres, totals{ofertes, kg_total, kg_canalitzats}, files[]}`; fila = `excedentes.*` +

@@ -460,3 +460,8 @@
   filtro del ranking en el detalle de la oferta (dependen de datos acumulados en el clon).
   Publicado el mismo día (`86dbb16`; las cinco migraciones con `scripts/data/publicar-filtres-unificats.sh`, sin funciones):
   producción **3.025/3.025 y 96 sin datos** (+161 sobre 2.864); Vercel `success` para el SHA; cortina 401.
+- **01-12-2026 · deuda 234: `drop` de `interaccions_llistat`/`interaccions_opcions`** (`20270627100500`, sin funciones ni
+  frontend): `prova-interaccions.sql` (54 casos) pasa a `interaccions_filtrades`/`_facetes` y `prova-interaccions-filtres.sql`
+  cambia la paridad con las viejas por «cada filtro recorta» y «paginado = trozo del entero»; el arnés deja de comprobarlas
+  y lleva sus casos del equipo a la nueva: clon **3.044/3.044 y 56 sin datos** (los «sin datos» de más son de otras
+  tablas, por el estado del clon tras las E2E).
