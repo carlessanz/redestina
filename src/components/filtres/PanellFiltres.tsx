@@ -216,9 +216,24 @@ export default function PanellFiltres({ lateral, obert, onObert, textResultats, 
   const { t } = useT()
   if (lateral) {
     if (!obert) return null
+    // Un panel con entidad propia (01-12-2026, Carles: «no se distinguen del contenido»): fondo
+    // tintado, borde y cabecera con su cierre, como la hoja del móvil. `bg-muted/50` se ve sobre la
+    // tarjeta blanca y sobre el fondo crema de la página. Fijo al hacer scroll (`main` es quien
+    // scrollea, §2) y con scroll propio si no cabe: los filtros siguen a mano en una tabla larga.
     return (
-      <aside className="w-64 shrink-0 self-start" aria-label={t('pf.btn')} data-testid="pf-panell">
-        <ContingutPanell {...contingut} />
+      <aside
+        className="sticky top-4 flex max-h-[calc(100dvh-6rem)] w-64 shrink-0 flex-col self-start overflow-hidden rounded-lg border bg-muted/50"
+        aria-label={t('pf.btn')} data-testid="pf-panell">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b py-1.5 pr-1.5 pl-3">
+          <h2 className="text-sm font-semibold">{t('pf.btn')}</h2>
+          <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground"
+            onClick={() => onObert(false)} aria-label={t('pf.plega')} title={t('pf.plega')} data-testid="pf-tanca">
+            <PanelLeftClose className="size-4" aria-hidden />
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          <ContingutPanell {...contingut} />
+        </div>
       </aside>
     )
   }

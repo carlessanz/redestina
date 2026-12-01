@@ -3161,6 +3161,10 @@ con el aviso «S'exportaran N files amb els filtres actuals». Migraciones `2027
 - `components/filtres/LlistatAmbFiltres.tsx`: barra con **buscador siempre visible**, «Filtres (n)» y el hueco `eines`
   (exportar, columnas, «Ordena»); chips y «Mostrant n de m» (`pf-recompte`); panel lateral desde `lg` u hoja (`mode='fulla'`
   siempre hoja: Missatgeria). Testids `pf-*` (lista en `tests/e2e/ajuda.ts`: `obreFiltres`, `marcaFiltre`, `ordenaPer`…).
+  **El panel lateral es un recuadro propio** (Carles, 01-12: «no se distinguen del contenido»; `PanellFiltres`): fondo
+  `bg-muted/50` (se ve sobre la tarjeta blanca y sobre el crema de la página), borde, esquinas redondeadas y cabecera
+  «Filtres» con el botón de plegar (`pf-tanca`), como la hoja del móvil; **fijo al hacer scroll** (`sticky top-4`, alto
+  máximo `100dvh - 6rem` y scroll propio), así sigue a mano en una tabla larga.
 - **Orden**: `lib/ordreTaula.ts` (`ordenaFiles` estable, nulos al final; `llegeixOrdreUrl` con equivalencias de los valores
   viejos de `?ordre=`; `aParamServidor` → `<col>_<dir>`), `hooks/useOrdreTaula` (URL opt-in), `components/taula/CapOrdenable`
   (`aria-sort`, testid `ordre-<col>`) y `SelectorOrdre` («Ordena», cuando hay columnas escondidas). Un orden por defecto que
