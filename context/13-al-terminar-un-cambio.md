@@ -458,3 +458,5 @@
   (`desti-final`: el job mira `created_at`; `paritat-assistida`: la fecha pasada ya se admite en el ejercicio;
   `certificats`: medía el diálogo a media animación). Quedan, ajenos a este cambio, el paso 8b de `circuit-tomaquet` y el
   filtro del ranking en el detalle de la oferta (dependen de datos acumulados en el clon).
+  Publicado el mismo día (`86dbb16`; las cinco migraciones con `scripts/data/publicar-filtres-unificats.sh`, sin funciones):
+  producción **3.025/3.025 y 96 sin datos** (+161 sobre 2.864); Vercel `success` para el SHA; cortina 401.
