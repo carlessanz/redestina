@@ -227,6 +227,30 @@ if (!url || !publishable) {
 const URL_BASE: string = url;
 const PUBLISHABLE: string = publishable;
 
+// Tiempo máximo de cada petición (01-12-2026). Sin él, una petición que no responde deja el arnés
+// esperando sin fin: una pasada contra producción se quedó así más de 30 minutos. El check más lento
+// visto tardó 8 s (latencia, no una función lenta); 30 s deja margen. Se cambia con
+// `ARNES_TIEMPO_MAX_MS`. Un check que se queda sin respuesta es FALLA con su motivo («sense
+// resposta»), no un rechazo: no dice nada de los permisos y hay que repetir la pasada.
+const TIEMPO_MAX_MS = Number(Deno.env.get("ARNES_TIEMPO_MAX_MS") ?? 30_000);
+if (!Number.isFinite(TIEMPO_MAX_MS) || TIEMPO_MAX_MS <= 0) {
+  console.error("ARNES_TIEMPO_MAX_MS ha de ser un número de milisegundos mayor que 0.");
+  Deno.exit(1);
+}
+/** Cuántas peticiones se han cortado por tiempo (el bucle compara antes y después de cada check). */
+let peticionesSinRespuesta = 0;
+/** El corte también puede llegar mientras se lee el cuerpo, ya fuera del `catch` de `fetchConTiempo`:
+ *  entonces solo queda el mensaje del error (supabase-js lo convierte en texto). */
+const esTiempoAgotado = (texto: string | undefined) => /TimeoutError|aborted due to timeout/i.test(texto ?? "");
+const fetchConTiempo: typeof fetch = (input, init) => {
+  const limite = AbortSignal.timeout(TIEMPO_MAX_MS);
+  const signal = init?.signal ? AbortSignal.any([init.signal, limite]) : limite;
+  return fetch(input, { ...init, signal }).catch((e) => {
+    if (limite.aborted) peticionesSinRespuesta++;
+    throw e;
+  });
+};
+
 // ---------------------------------------------------------------------------
 // Cuentas
 // ---------------------------------------------------------------------------
@@ -4198,6 +4222,8 @@ interface Resultado {
   ok: boolean;
   /** true = la tabla no tiene datos, así que la comprobación no demuestra nada. */
   saltada?: boolean;
+  /** true = la petición no respondió en `TIEMPO_MAX_MS`: cuenta como fallo, pero no de permisos. */
+  sinRespuesta?: boolean;
   detalle: string;
 }
 
@@ -4546,14 +4572,19 @@ const resultados: Resultado[] = [];
 // entrar, es un fallo de verdad y sale en rojo.
 
 /** Cliente con la sesión de esa cuenta, o el motivo por el que no se pudo abrir. */
-async function abrirSesion(cuenta: Cuenta): Promise<{ cliente?: SupabaseClient; error?: string }> {
+async function abrirSesion(cuenta: Cuenta): Promise<{ cliente?: SupabaseClient; error?: string; sinRespuesta?: boolean }> {
+  const sinRespuestaAntes = peticionesSinRespuesta;
   const cliente = createClient(URL_BASE, PUBLISHABLE, {
     auth: { autoRefreshToken: false, persistSession: false },
+    global: { fetch: fetchConTiempo },
   });
   const { error } = await cliente.auth.signInWithPassword({
     email: cuenta.email,
     password: cuenta.password,
   });
+  if (peticionesSinRespuesta > sinRespuestaAntes || esTiempoAgotado(error?.message)) {
+    return { error: `sense resposta en ${TIEMPO_MAX_MS / 1000} s (no es un permís: repeteix la passada)`, sinRespuesta: true };
+  }
   return error ? { error: error.message } : { cliente };
 }
 
@@ -4568,8 +4599,16 @@ const ordenadas = [...cuentas].sort((a, b) => {
   return peso(a) - peso(b);
 });
 
+// El informe sale entero al final; mientras, una línea por cuenta en stderr para ver que avanza.
+const totalChecks = ordenadas.reduce((n, c) => n + (MATRIZ[c.rol]?.length ?? 0), 0);
+let hechos = 0;
+const inicio = performance.now();
 for (const cuenta of ordenadas) {
-  const { cliente, error: authError } = await abrirSesion(cuenta);
+  const n = MATRIZ[cuenta.rol]?.length ?? 0;
+  console.error(`· ${cuenta.etiqueta}: ${n} comprobaciones (van ${hechos}/${totalChecks}, ` +
+    `${Math.round((performance.now() - inicio) / 1000)} s)`);
+  hechos += n;
+  const { cliente, error: authError, sinRespuesta: loginSinRespuesta } = await abrirSesion(cuenta);
   if (authError || !cliente) {
     // Contra el proyecto remoto, no poder abrir sesión es un fallo de verdad: la cuenta
     // existe en `scripts/data/cuentas-prueba.json` y tiene que poder entrar.
@@ -4583,13 +4622,23 @@ for (const cuenta of ordenadas) {
         descripcion: "iniciar sesión",
       },
       ok: false,
+      sinRespuesta: loginSinRespuesta,
       detalle: authError ?? "sin cliente",
     });
     continue;
   }
   const esEquipo = cuenta.rol === "equip" || cuenta.rol === "super_admin";
   for (const check of MATRIZ[cuenta.rol] ?? []) {
-    const { ok, detalle } = await comprobar(cliente, check);
+    const sinRespuestaAntes = peticionesSinRespuesta;
+    const comprobado = await comprobar(cliente, check).catch((e) => ({ ok: false, detalle: String(e) }));
+    if (peticionesSinRespuesta > sinRespuestaAntes || esTiempoAgotado(comprobado.detalle)) {
+      resultados.push({
+        cuenta: cuenta.etiqueta, rol: cuenta.rol, check, ok: false, sinRespuesta: true,
+        detalle: `sense resposta en ${TIEMPO_MAX_MS / 1000} s (no es un permís: repeteix la passada)`,
+      });
+      continue;
+    }
+    const { ok, detalle } = comprobado;
     if (esEquipo && check.op === "leer" && check.esperado === "permitir" && detalle.startsWith("0 filas")) {
       vacias.add(check.tabla);
     }
@@ -4624,7 +4673,7 @@ const ancho = {
 
 console.log();
 for (const r of resultados) {
-  const marca = r.saltada ? " sense" : r.ok ? "  ok  " : " FALLA";
+  const marca = r.saltada ? " sense" : r.ok ? "  ok  " : r.sinRespuesta ? " TEMPS" : " FALLA";
   // Dos motivos distintos para una saltada, y confundirlos despista: o la tabla no tiene
   // ni una fila, o la tiene pero ninguna es de esta cuenta (el fixture no cubre a esta
   // organización). El segundo caso es el normal desde la fase 3, donde cada cuenta ve solo
@@ -4682,6 +4731,12 @@ if (saltadas > 0) {
   }
 }
 
+const sinRespuesta = fallos.filter((r) => r.sinRespuesta).length;
+console.log(`(${Math.round((performance.now() - inicio) / 1000)} s; tiempo máximo por petición: ${TIEMPO_MAX_MS / 1000} s)`);
+if (sinRespuesta > 0) {
+  console.log(`\n⚠️  ${sinRespuesta} sin respuesta a tiempo (TEMPS): no dicen nada de los permisos; repite la pasada.`);
+  if (sinRespuesta === fallos.length) Deno.exit(1);
+}
 if (fallos.length > 0) {
   console.log("\nRevisa las políticas antes de seguir. Para volver al estado permisivo:");
   console.log("  psql … -f scripts/sql/rls-emergencia.sql   (o pégalo en el SQL Editor)\n");

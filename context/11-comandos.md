@@ -232,7 +232,11 @@ deno run -A --node-modules-dir=none scripts/import-ara-2026.ts --dry-run
 deno run -A --node-modules-dir=none scripts/import-ara-2026.ts
 
 # Arnés de RLS: matriz de permisos por cuenta (§4bis). Abre sesión de verdad con cada
-# cuenta de scripts/data/cuentas-prueba.json contra el proyecto remoto.
+# cuenta de scripts/data/cuentas-prueba.json contra el proyecto remoto. Contra producción
+# tarda ~16 min (unas 3.100 peticiones seguidas; el clon, segundos): el informe sale al final
+# y en stderr va una línea por cuenta. Cada petición tiene 30 s como máximo
+# (`ARNES_TIEMPO_MAX_MS`, 01-12-2026): la que no responde sale «TEMPS», cuenta como fallo
+# pero no de permisos, y se repite la pasada. Antes una petición colgada lo dejaba esperando sin fin.
 set -a; . ./.env.local; set +a
 SUPABASE_URL="$VITE_SUPABASE_URL" deno run -A scripts/comprobar-rls.ts
 

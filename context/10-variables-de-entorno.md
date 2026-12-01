@@ -67,5 +67,6 @@ sobre `redestina`.
 orígenes completos (sin `/**`); el de GoTrue es glob y **sí** necesita el `/**` final. No copiar el
 mismo literal a los dos sitios.
 
-**Scripts**: `SUPABASE_URL` y `SB_SECRET_KEY` en el entorno.
+**Scripts**: `SUPABASE_URL` y `SB_SECRET_KEY` en el entorno. Además, `ARNES_TIEMPO_MAX_MS` (opcional, milisegundos; por defecto 30.000): el tiempo máximo de cada
+petición de `scripts/comprobar-rls.ts` (01-12-2026; detalle en `context/11`).
 

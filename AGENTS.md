@@ -499,7 +499,7 @@ Edge Functions: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_VERIFY_TOKEN`,
 orígenes, `*` dentro de uno; **redesplegar al cambiarlo**), `RECORDATORIOS_SECRET`,
 `DOCUMENTOS_SECRET` (y en `app_config`), `RESEND_API_KEY`, `RESEND_ENVIO_REAL`, `RESEND_FROM`,
 `APP_URL`, `SB_SECRET_KEY`, `URL_PUBLICA_STORAGE`, `ANTIABUS_*` y `MAILPIT_URL` (solo clon). Auth:
-`site_url` y `uri_allow_list` por Management API (`context/10`). Scripts: `SUPABASE_URL`, `SB_SECRET_KEY`.
+`site_url` y `uri_allow_list` por Management API (`context/10`). Scripts: `SUPABASE_URL`, `SB_SECRET_KEY`, `ARNES_TIEMPO_MAX_MS`.
 
 ## 10bis · 10ter. Nombres retirados
 
