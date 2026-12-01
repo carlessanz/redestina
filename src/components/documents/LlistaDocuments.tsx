@@ -7,8 +7,12 @@
 // `extra` existe para el único caso que sí tiene algo que añadir: un certificado a demanda
 // cubre un periodo concreto, y sin esa línea dos certificados del mismo año serían
 // indistinguibles.
+//
+// La tabla ordena por columna (01-12-2026, `CapOrdenable`; «Ordena» en móvil). El orden de
+// entrada es el que trae la pantalla (`LlistaPlans` pone el plan vigente primero). Sin panel de
+// filtros: son pocas filas.
 
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { Download, FileText, Loader2 } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import BotoIcona from '../BotoIcona'
@@ -18,6 +22,10 @@ import AccionsSignatura, { type SignaturaFila } from '../AccionsSignatura'
 import { useDescarregaDocument } from '../../hooks/useDescarregaDocument'
 import { etiquetaTipusDocument } from '../../lib/documentsPanell'
 import { dataCurta } from '../../lib/albarans'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import CapOrdenable from '../taula/CapOrdenable'
+import SelectorOrdre from '../taula/SelectorOrdre'
 import type { Documento, DocumentoEstado } from '../../types'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -48,6 +56,16 @@ const ESTIL_ESTAT: Record<DocumentoEstado, string> = {
   error: 'bg-aviso-fondo text-aviso',
 }
 
+/** El orden de entrada: el que trae la pantalla (ninguna columna lo enseña). */
+const ORDRE_DEFECTE: Ordre = { col: 'defecte', dir: 'asc' }
+
+const COLS: ColOrdre<DocFila>[] = [
+  { col: 'numero', tipus: 'text', valor: (d) => d.numero_completo },
+  { col: 'tipus', tipus: 'text', valor: (d) => d.tipo },
+  { col: 'estat', tipus: 'text', valor: (d) => d.estado },
+  { col: 'data', tipus: 'data', valor: (d) => d.emitido_at },
+]
+
 export default function LlistaDocuments({
   files, descarregador, titolKey, buitKey, descKey, extra, substituit, accio, signatures, onSignatura,
 }: {
@@ -72,6 +90,8 @@ export default function LlistaDocuments({
   onSignatura?: () => void
 }) {
   const { t } = useT()
+  const ot = useOrdreTaula({ cols: COLS, perDefecte: ORDRE_DEFECTE })
+  const ordenades = useMemo(() => ordenaFiles(files, COLS, ot.ordre), [files, ot.ordre])
 
   return (
     <Card>
@@ -89,20 +109,31 @@ export default function LlistaDocuments({
             // Criterio de las tablas (03-11-2026, AGENTS.md §2): a 360 px quedan número,
             // estado y acciones; el tipo (con su `extra`) y la fecha van bajo el número hasta
             // que tienen columna —la fecha desde `md`, el tipo desde `lg`—.
+            <>
+            {files.length > 1 && (
+              <SelectorOrdre id={`ordre-${titolKey.replace(/\W/g, '-')}`} className="mb-2 w-full md:hidden" ordre={ot.ordre}
+                onCanvi={ot.posa} perDefecte={ORDRE_DEFECTE}
+                cols={[
+                  { col: 'numero', etiqueta: t('alb.c_number') },
+                  { col: 'estat', etiqueta: t('alb.c_status') },
+                  { col: 'data', etiqueta: t('doc.c_date') },
+                  { col: 'tipus', etiqueta: t('doc.c_type') },
+                ]} />
+            )}
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('alb.c_number')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('doc.c_type')}</TableHead>
-                  <TableHead>{t('alb.c_status')}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t('doc.c_date')}</TableHead>
+                  <CapOrdenable col="numero" ordre={ot.ordre} onAlterna={ot.alterna}>{t('alb.c_number')}</CapOrdenable>
+                  <CapOrdenable col="tipus" ordre={ot.ordre} onAlterna={ot.alterna} className="hidden lg:table-cell">{t('doc.c_type')}</CapOrdenable>
+                  <CapOrdenable col="estat" ordre={ot.ordre} onAlterna={ot.alterna}>{t('alb.c_status')}</CapOrdenable>
+                  <CapOrdenable col="data" ordre={ot.ordre} onAlterna={ot.alterna} className="hidden md:table-cell">{t('doc.c_date')}</CapOrdenable>
                   <TableHead className="w-15 md:w-22">
                     <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {files.map((d) => {
+                {ordenades.map((d) => {
                   const gris = descarregador.ocupat === d.id || d.estado === 'error'
                   // Clicar la fila es «Veure el PDF» (§2, «Tablas»); con el PDF en error, nada.
                   const obre = d.estado === 'error' ? undefined : () => void descarregador.mostra(d.id)
@@ -160,6 +191,7 @@ export default function LlistaDocuments({
                 })}
               </TableBody>
             </Table>
+            </>
           )}
       </CardContent>
     </Card>

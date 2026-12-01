@@ -24,6 +24,12 @@ ni la ficha del actor («La meva organització»). Ninguna Edge Function ni plan
 (`es_intern()`) se lo esconde a cualquier cuenta externa. Si un día una función necesitara leerla (con
 `service_role`, que se salta la RLS), es una decisión de negocio que cambia esta regla, no un detalle.
 
+**Única excepción (Carles, 01-12-2026): la exportación de Interaccions.** El equipo puede descargar a mano el listado
+(Excel o PDF) con el texto de las notas: se genera en el navegador (sin Edge Function, sin envío ni almacenamiento), solo
+la sesión del equipo lee las RPC (`es_intern`), pide confirmación antes (`BotonsExporta usIntern`) y lleva la marca
+«ÚS INTERN · conté notes internes · no compartir amb entitats» en la primera fila del Excel, el pie de cada página del PDF
+y el nombre del fichero (`US-INTERN-…`). Cualquier otra salida sigue prohibida.
+
 ### Interruptores de notificaciones: el general, el correo y WhatsApp (27-10-2026)
 
 **Tres interruptores en Configuració › Notificacions, solo para el super_admin**: el **general**

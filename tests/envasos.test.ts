@@ -5,9 +5,9 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  ERRORS_ENVASOS, ESTATS_ENVASOS, ESTATS_FILTRE_ENVASOS, ambFiltresEnvasos, argsEnvasos, argsFiltresEnvasos,
-  classeEstatEnvasos, clauErrorEnvasos, clauEstatEnvasos, clauFiltreEstat, clauPropietari, diaDe, entradaEnvasos,
-  filtresDeLaFila, llegeixEnvasos, llegeixSeguimentEnvasos, opcionsEnvasos, propietariSuggerit, rangInvertitEnvasos,
+  ERRORS_ENVASOS, ESTATS_ENVASOS, argsEnvasos,
+  classeEstatEnvasos, clauErrorEnvasos, clauEstatEnvasos, clauPropietari, diaDe, entradaEnvasos,
+  filtresDeLaFila, llegeixEnvasos, llegeixSeguimentEnvasos, propietariSuggerit, rangInvertitEnvasos,
   retornVigent, teRetorn, validaEnvasos, validaMotiuAnulacio, validaRetorn,
 } from '../src/lib/envasos'
 import { clauErrorBase } from '../src/lib/registreRecollida'
@@ -25,12 +25,11 @@ const tCa = (k: string, p?: Record<string, string | number>) => {
 }
 
 describe('vocabulario', () => {
-  it('cada estado, filtro y propietario tiene su texto en los dos idiomas', () => {
+  it('cada estado y propietario tiene su texto en los dos idiomas', () => {
     for (const e of ESTATS_ENVASOS) {
       expect(DICTS.ca[clauEstatEnvasos(e)]).toBeDefined()
       expect(DICTS.es[clauEstatEnvasos(e)]).toBeDefined()
     }
-    for (const f of ESTATS_FILTRE_ENVASOS) expect(DICTS.ca[clauFiltreEstat(f)]).toBeDefined()
     expect(clauPropietari('ofertant')).toBe('env.prop_ofertant')
     expect(clauPropietari('fundacio')).toBe('env.prop_fundacio')
     expect(clauPropietari(null)).toBe('env.prop_cap')
@@ -147,16 +146,7 @@ describe('los rechazos de la base', () => {
 })
 
 describe('la pestaña: filtros y lectura', () => {
-  it('per_retornar = pendent + parcial; lo que no vale no llega a la base', () => {
-    expect(argsFiltresEnvasos({ valors: { estat: 'per_retornar' }, desDe: '', finsA: '', cerca: '' }))
-      .toEqual({ estat: ['pendent', 'parcial'] })
-    expect(argsFiltresEnvasos({
-      valors: { estat: 'retornat', propietari: 'fundacio', entitat: E1, ofertant: 'no-uuid' },
-      desDe: '2026-11-01', finsA: '2026-11-30', cerca: '  E-26 ',
-    })).toEqual({ estat: ['retornat'], propietari: ['fundacio'], entitat: [E1], desde: '2026-11-01', hasta: '2026-11-30', cerca: 'E-26' })
-    expect(argsFiltresEnvasos({ valors: { estat: 'vell', propietari: 'x' }, desDe: 'x', finsA: '', cerca: '' })).toEqual({})
-    expect(ambFiltresEnvasos({})).toBe(false)
-    expect(ambFiltresEnvasos({ cerca: 'x' })).toBe(true)
+  it('el rango al revés se dice antes de preguntar', () => {
     expect(rangInvertitEnvasos({ desde: '2026-12-01', hasta: '2026-11-01' })).toBe(true)
     expect(rangInvertitEnvasos({ desde: '2026-11-01' })).toBe(false)
   })
@@ -188,16 +178,6 @@ describe('la pestaña: filtros y lectura', () => {
     ])
     expect(p.files[1]).toMatchObject({ estat: 'sense_recompte', lliurats: null, propietari: null, retorns: [] })
     expect(llegeixSeguimentEnvasos(null)).toEqual({ total: 0, totals: { lliurats: 0, retornats: 0, pendents: 0 }, files: [] })
-  })
-  it('las opciones de entidad y ofertante, sin repetir y por nombre', () => {
-    const base = llegeixSeguimentEnvasos({ files: [
-      { canalizacion_id: 'a', entitat_id: E1, entitat_nom: 'Zeta', ofertant_id: P1, ofertant_nom: 'Finca' },
-      { canalizacion_id: 'b', entitat_id: E1, entitat_nom: 'Zeta', ofertant_id: null },
-      { canalizacion_id: 'c', entitat_id: P1, entitat_nom: 'Àlfa' },
-    ] }).files
-    const o = opcionsEnvasos(base)
-    expect(o.entitats.ids).toEqual([P1, E1])
-    expect(o.ofertants).toEqual({ ids: [P1], noms: { [P1]: 'Finca' } })
   })
   it('los filtros que encuentran una entrega concreta', () => {
     expect(filtresDeLaFila({ entitat_id: E1, ofertant_id: P1, id_excedente: 'E-1' }))

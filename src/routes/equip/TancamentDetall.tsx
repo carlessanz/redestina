@@ -38,6 +38,10 @@ import AvisCorreuDesactivat from '../../components/AvisCorreuDesactivat'
 import { textError, textErrorInstitucional } from '../../lib/textError'
 import { useAppContext } from '../../hooks/useAppContext'
 import { useDescarregaDocument } from '../../hooks/useDescarregaDocument'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import { kg } from '../../lib/albarans'
 import {
   bloqueja, calcularTancament, compararTancamentProva, tancarTancament, csv182, dades182,
@@ -111,6 +115,27 @@ function nom(d: Pick<CierreDonante, 'datos_fiscales'>): string {
 function nif(d: Pick<CierreDonante, 'datos_fiscales'>): string {
   return ((d.datos_fiscales ?? {}).nif as string | null) || '—'
 }
+
+// --- Orden de la tabla de donantes (01-12-2026) -------------------------------------------------
+// En la URL (`?ordre=col.dir`). Al entrar, el de siempre (el de la consulta): ninguna flecha activa.
+const ORDRE_DONANTS_DEFECTE: Ordre = { col: 'defecte', dir: 'asc' }
+/** Los estados del donante en el orden del proceso (ordenar por «Estat» sigue el camino). */
+const ORDRE_ESTATS_DONANT: readonly EstatCierreDonante[] = [
+  'calculat', 'resum_enviat', 'factura_pendent', 'factura_rebuda', 'coincident', 'discrepancia',
+  'certificat_emes', 'enviat', 'declarat',
+]
+const COLS_DONANTS: readonly ColOrdre<Donant>[] = [
+  { col: 'donant', tipus: 'text', valor: (d) => { const n = nom(d); return n === '—' ? null : n } },
+  { col: 'kg', tipus: 'nombre', valor: (d) => d.kg_total },
+  { col: 'valor', tipus: 'nombre', valor: (d) => d.valor_total },
+  { col: 'estat', tipus: 'nombre', primer: 'asc', valor: (d) => ORDRE_ESTATS_DONANT.indexOf(d.estado) },
+  // Los que impiden el certificado pesan más que los que solo avisan.
+  {
+    col: 'bloquejos', tipus: 'nombre',
+    valor: (d) => (d.bloqueos ?? []).reduce((n, b) => n + (b.bloqueja ? 100 : 1), 0),
+  },
+  { col: 'factura', tipus: 'text', valor: (d) => d.factura_numero },
+]
 
 function num(v: string): number | null {
   const s = v.trim()
@@ -347,6 +372,9 @@ export default function TancamentDetall() {
   }, [carrega])
 
   const descarregador = useDescarregaDocument(refresca)
+  const ordDonants = useOrdreTaula({ cols: COLS_DONANTS, perDefecte: ORDRE_DONANTS_DEFECTE, url: 'ordre' })
+  const donantsOrdenats = useMemo(
+    () => ordenaFiles(donants, COLS_DONANTS, ordDonants.ordre), [donants, ordDonants.ordre])
 
   const perDonant = useMemo(() => {
     const mapa: Record<string, DocFila[]> = {}
@@ -879,46 +907,68 @@ export default function TancamentDetall() {
             // Criterio de las tablas (§2): en móvil, donante, valor y acciones; el estado, los
             // bloqueos, la factura y los documentos van debajo del nombre hasta que su
             // columna cabe (estado en `md`, quilos y documentos en `lg`, el resto en `xl`).
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('tan.c_donor')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('tan.c_kg')}</TableHead>
-                  <TableHead>{t('tan.c_value')}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t('tan.c_status')}</TableHead>
-                  <TableHead className="hidden xl:table-cell">{t('tan.c_blocks')}</TableHead>
-                  <TableHead className="hidden xl:table-cell">{t('tan.c_invoice')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('tan.c_docs')}</TableHead>
-                  <TableHead>{t('doc.c_actions')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {donants.map((d) => (
-                  <FilaDonant
-                    key={d.id}
-                    d={d}
-                    docs={perDonant[d.id] ?? []}
-                    esProva={esProva}
-                    provisionals={provisionals}
-                    potAprovar={potAprovar}
-                    ocupat={ocupat}
-                    descarregant={descarregador.ocupat}
-                    generant={descarregador.generant}
-                    onDescarrega={(docId) => void descarregador.descarrega(docId)}
-                    onMostra={(docId) => void descarregador.mostra(docId)}
-                    onResum={(prov) => void resum(d, prov)}
-                    onFactura={() => setFactura(d)}
-                    onFacturaAssistida={() => setFacturaAssistida(d)}
-                    onSimula={() => setSimula(d)}
-                    onCertificat={() => setExpedicio(d)}
-                    onRectifica={() => setRectifica(d)}
-                    onEnviat={() => void enviat(d)}
-                    esSuperAdmin={esSuperAdmin}
-                    onRevisa={() => setRevisa(d)}
-                  />
-                ))}
-              </TableBody>
-            </Table>
+            // Las flechas de las columnas escondidas, en el desplegable «Ordena».
+            <div className="min-w-0 space-y-2">
+              {donants.length > 1 && (
+                <SelectorOrdre id="tan-donants-ordre" className="w-full sm:w-72 xl:hidden" ordre={ordDonants.ordre}
+                  onCanvi={ordDonants.posa} perDefecte={ORDRE_DONANTS_DEFECTE} cols={[
+                    { col: 'donant', etiqueta: t('tan.c_donor') },
+                    { col: 'kg', etiqueta: t('tan.c_kg') },
+                    { col: 'valor', etiqueta: t('tan.c_value') },
+                    { col: 'estat', etiqueta: t('tan.c_status') },
+                    { col: 'bloquejos', etiqueta: t('tan.c_blocks') },
+                    { col: 'factura', etiqueta: t('tan.c_invoice') },
+                  ]} />
+              )}
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <CapOrdenable col="donant" ordre={ordDonants.ordre} onAlterna={ordDonants.alterna}>{t('tan.c_donor')}</CapOrdenable>
+                    <CapOrdenable col="kg" ordre={ordDonants.ordre} onAlterna={ordDonants.alterna} className="hidden lg:table-cell">
+                      {t('tan.c_kg')}
+                    </CapOrdenable>
+                    <CapOrdenable col="valor" ordre={ordDonants.ordre} onAlterna={ordDonants.alterna}>{t('tan.c_value')}</CapOrdenable>
+                    <CapOrdenable col="estat" ordre={ordDonants.ordre} onAlterna={ordDonants.alterna} className="hidden md:table-cell">
+                      {t('tan.c_status')}
+                    </CapOrdenable>
+                    <CapOrdenable col="bloquejos" ordre={ordDonants.ordre} onAlterna={ordDonants.alterna} className="hidden xl:table-cell">
+                      {t('tan.c_blocks')}
+                    </CapOrdenable>
+                    <CapOrdenable col="factura" ordre={ordDonants.ordre} onAlterna={ordDonants.alterna} className="hidden xl:table-cell">
+                      {t('tan.c_invoice')}
+                    </CapOrdenable>
+                    <TableHead className="hidden lg:table-cell">{t('tan.c_docs')}</TableHead>
+                    <TableHead>{t('doc.c_actions')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {donantsOrdenats.map((d) => (
+                    <FilaDonant
+                      key={d.id}
+                      d={d}
+                      docs={perDonant[d.id] ?? []}
+                      esProva={esProva}
+                      provisionals={provisionals}
+                      potAprovar={potAprovar}
+                      ocupat={ocupat}
+                      descarregant={descarregador.ocupat}
+                      generant={descarregador.generant}
+                      onDescarrega={(docId) => void descarregador.descarrega(docId)}
+                      onMostra={(docId) => void descarregador.mostra(docId)}
+                      onResum={(prov) => void resum(d, prov)}
+                      onFactura={() => setFactura(d)}
+                      onFacturaAssistida={() => setFacturaAssistida(d)}
+                      onSimula={() => setSimula(d)}
+                      onCertificat={() => setExpedicio(d)}
+                      onRectifica={() => setRectifica(d)}
+                      onEnviat={() => void enviat(d)}
+                      esSuperAdmin={esSuperAdmin}
+                      onRevisa={() => setRevisa(d)}
+                    />
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           )}
         </CardContent>
       </Card>

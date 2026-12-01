@@ -358,7 +358,6 @@ export interface SortidesFiltres {
   estat?: SortidesEstat[]
 }
 
-export type SortidesOrdre = 'data_desc' | 'data_asc' | 'kg_desc' | 'ofertant' | 'receptor' | 'producte'
 export type SortidesPer = 'mes' | 'trimestre' | 'any' | 'modalitat' | 'tipus_operacio' | 'producte' | 'familia'
   | 'causa' | 'comarca' | 'entitat' | 'ofertant' | 'responsable' | 'projecte' | 'estat'
 
@@ -1992,14 +1991,14 @@ export interface AlbaraSortida {
 // --- «Interaccions i seguiment» (proceso 1.2, 20270616100000 + 20270616100100) ---
 //
 // La sección global del equipo `/equip/interaccions` sobre las MISMAS filas de `notes_internes`
-// que registra la ficha. Lo devuelven `interaccions_llistat()` (`{total, files}`) e
-// `interaccions_opcions()`; la lectura defensiva vive en `lib/interaccions.ts`.
+// que registra la ficha. Lo devuelven `interaccions_filtrades()` (`{total, files}`) e
+// `interaccions_facetes()` (20270627100300); la lectura defensiva vive en `lib/interaccions.ts`.
 
 /** Las tres vistas de la sección (`?vista=`, `p_vista`). */
 export type VistaInteraccions = 'pendents' | 'historial' | 'previsions'
-/** El filtro de estado del seguimiento (`p_estat`): `pendent` incluye los vencidos. */
+/** El estado del seguimiento: los cuatro valores reales (el filtro `estat[]` y el de cada fila). */
 export type EstatSeguimentFiltre = 'pendent' | 'vencut' | 'fet' | 'sense'
-/** Una interacción, como la devuelve `interaccions_llistat()`. */
+/** Una interacción, como la devuelve `interaccions_filtrades()`. */
 export interface FilaInteraccio {
   id: string
   organizacion_id: string
@@ -2038,13 +2037,6 @@ export interface PaginaInteraccions {
   /** Todo lo filtrado de la vista, no solo la página. */
   total: number
   files: FilaInteraccio[]
-}
-/** Los valores de los desplegables de filtro: solo lo que aparece en alguna interacción. */
-export interface OpcionsInteraccions {
-  responsables: { id: string; nom: string }[]
-  productes: string[]
-  zones: string[]
-  municipis: { ine: string; nom: string }[]
 }
 
 // ---------------------------------------------------------------------------

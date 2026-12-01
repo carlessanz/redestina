@@ -252,6 +252,10 @@ dos con la página en esos mismos 0 px):
 
 ## Criterio de las tablas (03-11-2026)
 
+> **01-12-2026**: toda tabla de listado lleva **cabecera ordenable** (`components/taula/CapOrdenable`, `ordre-<col>`, y
+> «Ordena» cuando hay columnas escondidas) y esconde las secundarias por ancho del **contenedor** (`@container`), no de la
+> ventana, para que el panel de filtros abierto no desborde (`context/06ter`, «Filtros unificados»).
+
 Pedido por Carles: **todas las tablas responsive sin scroll horizontal, acciones en iconos que
 dicen qué hacen al pasar por encima y títulos de columna centrados.** Primero **Productes**
 (`routes/equip/Productes.tsx`, publicada en `171483f` y aprobada por Carles); el mismo día, **todas

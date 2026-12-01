@@ -157,6 +157,7 @@ apuntarían a la nada. Un número retirado no se reutiliza jamás.
 
 ⚠️ **25-11-2026 (plan DIC 26, fase 5, `20270619100000`…`100300`): se abren de la 207 a la 212** (flecos de la operación registrada a posteriori): **104 vivas** y la siguiente es la 213.
 
+⚠️ **01-12-2026 (filtros unificados, `20270627100000`…`100400`): se cierra la 233 y se abren de la 234 a la 238** (RPC heredadas de interacciones, columnas que no caben, orden en memoria, hoja de filtros del Excel de sortides, filtros que faltan): **128 vivas** y la siguiente es la 239.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fases 5-6, `20270626100000`): se abren de la 231 a la 233** (operació múltiple y restos de la interfaz de sortides): **124 vivas** y la siguiente es la 234.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 5, `20270625100000`): se abren de la 228 a la 230** (sortides): **121 vivas** y la siguiente es la 231.
 ⚠️ **30-11-2026 (feedback Dani & Sebas, fase 4, `20270624100000`): se abren de la 225 a la 227** (espigolades): **118 vivas** y la siguiente es la 228.
@@ -1090,6 +1091,22 @@ Las 131-135 y la 137 son **decisiones de producto o de política**, no defectos 
      operación ni «Valida totes». Si la Fundació quiere un albarán por operación, es un modelo nuevo. Precio: medio.
 232. **Un mismo `D-AAMMDD-XXX` mezcla los dos orígenes** (alta multiproducto y operació realitzada múltiple): la serie es la
      de `disponibilitats` y no distingue el origen (sí `excedentes.origen`). Precio: poco si hace falta un prefijo propio.
-233. **A 1280 px con el panel de filtros abierto** solo caben 6 de las 8 columnas de siempre de las sortides (modalitat y
-     estat no se pintan; plegando el panel caben todas; el menú lo dice). Y el botón de cerrar de `ui/sheet` dice «Close»
-     (shadcn). Precio: poco.
+233. ~~**A 1280 px con el panel de filtros abierto** no cabían todas las columnas de las sortides y `ui/sheet` decía «Close»~~
+     **Cerrada el 01-12-2026**: el panel nace plegado (caben las 8 de siempre), `columnesVisibles` cuenta la flecha de orden
+     y «Close» se traduce (`useTOpcional` en `ui/sheet` y `ui/dialog`).
+234. **`interaccions_llistat`, `interaccions_opcions` quedan como API heredada** (01-12-2026, `20270627100300`): el frontend
+     nuevo usa `interaccions_filtrades`/`interaccions_facetes`. `drop` cuando el publicado sea el nuevo (orden frontend →
+     `drop`, como la 172/179); `interaccions_base()` se queda (la usan las nuevas). Precio: poco.
+235. **Columnas que no caben con el panel cerrado**: desde el 01-12 las tablas esconden columnas por el ancho de su
+     CONTENEDOR (`@container`), no de la ventana. A 1280 px Envasos enseña 8 de 11 y Espigolades 8 de 10 (antes desbordaban
+     y lo tapaba el `overflow-x-auto` de `ui/table`); a 1024 px, Preus esconde «Variació» y el Catàleg «Motiu». Se ordenan
+     desde el «Ordena». Precio: poco (afinar anchos o abreviar cabeceras) si la Fundació lo echa en falta.
+236. **El orden vive en memoria en varias tablas** (Preus, Càrregues, Catàleg, Convenis, Diagnòstics, Documents,
+     `TaulaAlbarans`, Resum de sortides): se pierde al recargar o, en el Catàleg, al cambiar de pestaña (Radix desmonta). Las
+     pantallas principales (Ofertes, Sortides, Envasos, Espigolades, Interaccions, Entitats, Albarans, Canalització, Plans,
+     Projectes, Tancament) lo llevan en la URL. Y en Ofertes vivas se pierde «Més recents / antigues» por fecha de alta (no
+     es una columna). Precio: poco.
+237. **La hoja «Filtres» del Excel de sortides no dice el orden** (el Excel de cinco hojas se conservó tal cual; el PDF y
+     los Excel nuevos sí lo dicen). Precio: poco.
+238. **Filtros que no están**: Espigolades no filtra por la entidad social que acompaña (la RPC no tiene la dimensión);
+     los listados en cliente (Convenis, Diagnòstics, Documents, Missatgeria) no llevan los filtros a la URL. Precio: poco.

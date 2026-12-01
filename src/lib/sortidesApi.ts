@@ -5,7 +5,7 @@
 import { supabase } from './supabase'
 import type {
   EnvasosSeguimentFila, EspigoladaFila, SortidaFila, SortidesFacetes, SortidesFiltres, SortidesLlistat,
-  SortidesOrdre, SortidesPer, SortidesResum,
+  SortidesPer, SortidesResum,
 } from '../types'
 import {
   PAGINA_EXPORTACIO, PAGINA_EXPORTACIO_ALTRES, llegeixFacetes, llegeixLlistat, llegeixResumSortides,
@@ -26,9 +26,13 @@ async function crida(funcio: string, args: Record<string, unknown>): Promise<Res
   }
 }
 
-/** Una página de salidas (y los totales de TODO lo filtrado). */
+/**
+ * Una página de salidas (y los totales de TODO lo filtrado). `ordre` es el `p_ordre` de la RPC:
+ * `<col>_<dir>` (`aParamServidor` de `lib/ordreTaula`) o uno de los seis valores de antes; null =
+ * el de siempre (las más recientes primero).
+ */
 export async function carregaLlistatSortides(
-  filtres: SortidesFiltres, ordre: SortidesOrdre, limit: number, offset: number,
+  filtres: SortidesFiltres, ordre: string | null, limit: number, offset: number,
 ): Promise<ResultatSortides<SortidesLlistat>> {
   const r = await crida('sortides_llistat', { p_filtres: normalitzaFiltres(filtres), p_ordre: ordre, p_limit: limit, p_offset: offset })
   return r.ok ? { ok: true, data: llegeixLlistat(r.data) } : r
@@ -61,7 +65,7 @@ async function totes<F>(
 }
 
 /** Todas las salidas filtradas, en el orden de la tabla (para el Excel). */
-export function carregaTotesSortides(filtres: SortidesFiltres, ordre: SortidesOrdre): Promise<ResultatSortides<SortidaFila[]>> {
+export function carregaTotesSortides(filtres: SortidesFiltres, ordre: string | null): Promise<ResultatSortides<SortidaFila[]>> {
   return totes((offset) => carregaLlistatSortides(filtres, ordre, PAGINA_EXPORTACIO, offset), PAGINA_EXPORTACIO)
 }
 

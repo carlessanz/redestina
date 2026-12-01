@@ -11,14 +11,16 @@
 //     obligatoria) y qué columnas caben: 🔴 sin scroll horizontal (AGENTS.md §2), así que hay un
 //     tope por punto de corte y, además, la suma de anchos mínimos no puede pasar del ancho real;
 //   · el Excel: solo lo filtrado, TODAS las columnas, y las hojas Sortides, Resum, Espigolades,
-//     Envasos y Filtres. Solo `blobAnalisi()` carga `write-excel-file`, con `import()`.
+//     Envasos y Filtres. Solo `blobAnalisi()` carga `write-excel-file`, con `import()`;
+//   · (01-12-2026) el orden por columna (`COLS_ORDRE_SORTIDES`, servidor) y el PDF del listado con
+//     las columnas elegidas (`defPdfSortides`, que dibuja `lib/pdfLlistat.ts`).
 //
 // Se prueba en `tests/sortidesAnalisi.test.ts`.
 
 import type { SheetData } from 'write-excel-file/browser'
 import type {
   AlbaraSortida, EnvasosSeguimentFila, EspigoladaFila, SortidaFila, SortidesDimensio, SortidesFacetaOpcio,
-  SortidesFacetes, SortidesLlistat, SortidesOrdre, SortidesPer, SortidesResum, SortidesTotals, SortidesXifres,
+  SortidesFacetes, SortidesLlistat, SortidesPer, SortidesResum, SortidesTotals, SortidesXifres,
   SortidesXifresBase,
 } from '../types'
 import {
@@ -28,7 +30,10 @@ import {
 import { DIMENSIONS_SORTIDES, VALORS_TANCATS, esDimTancada } from './filtresMultiples'
 import { clauPropietari, clauEstatEnvasos } from './envasos'
 import { etiquetaEstatOferta } from './procesOferta'
-import { senseAccents } from './cerca'
+import { LIMIT_OPCIONS_FACETA, opcionsVisibles, ordenaOpcionsFaceta } from './facetes'
+import type { ColOrdre, Ordre } from './ordreTaula'
+import type { ColExport, DefExport } from './exportLlistat'
+import { preu } from './format'
 
 type T = (clau: string, params?: Record<string, string | number>) => string
 
@@ -38,28 +43,6 @@ export const MIDA_PAGINA = 25
 export const PAGINA_EXPORTACIO = 5000
 /** El tope de `espigolades_llistat` y `envasos_seguiment`. */
 export const PAGINA_EXPORTACIO_ALTRES = 500
-
-// ---------------------------------------------------------------------------
-// El orden de la tabla (`p_ordre`)
-// ---------------------------------------------------------------------------
-
-export const ORDRES: readonly SortidesOrdre[] = ['data_desc', 'data_asc', 'kg_desc', 'ofertant', 'receptor', 'producte']
-export const ORDRE_PER_DEFECTE: SortidesOrdre = 'data_desc'
-
-const CLAU_ORDRE: Record<SortidesOrdre, string> = {
-  data_desc: 'es2.o_data_desc',
-  data_asc: 'es2.o_data_asc',
-  kg_desc: 'es2.o_kg_desc',
-  ofertant: 'es2.o_ofertant',
-  receptor: 'es2.o_receptor',
-  producte: 'es2.o_producte',
-}
-export function clauOrdre(o: SortidesOrdre): string {
-  return CLAU_ORDRE[o]
-}
-export function llegeixOrdre(v: string | null | undefined): SortidesOrdre {
-  return (ORDRES as readonly string[]).includes(v ?? '') ? (v as SortidesOrdre) : ORDRE_PER_DEFECTE
-}
 
 // ---------------------------------------------------------------------------
 // Las agrupaciones del Resum (`?per=`)
@@ -178,41 +161,14 @@ export function textOpcio(dim: SortidesDimensio, o: { valor: string | null; etiq
 /**
  * El orden de las opciones: las listas cerradas, el suyo (el de la base es alfabético por valor);
  * las demás, las que más salidas tienen primero (como una tienda), luego por nombre; «sense valor»,
- * la última.
+ * la última. (El genérico vive en `lib/facetes.ts`.)
  */
 export function ordenaOpcions<O extends { valor: string | null; n: number; text: string }>(dim: SortidesDimensio, opcions: readonly O[]): O[] {
-  if (esDimTancada(dim)) {
-    const ordre = VALORS_TANCATS[dim] as readonly string[]
-    return [...opcions].sort((a, b) => ordre.indexOf(a.valor ?? '') - ordre.indexOf(b.valor ?? ''))
-  }
-  return [...opcions].sort((a, b) => {
-    if ((a.valor === null) !== (b.valor === null)) return a.valor === null ? 1 : -1
-    if (b.n !== a.n) return b.n - a.n
-    return a.text.localeCompare(b.text, 'ca')
-  })
+  return ordenaOpcionsFaceta(opcions, esDimTancada(dim) ? VALORS_TANCATS[dim] : undefined)
 }
 
-/** Más opciones que esto y la faceta lleva buscador y «Mostra'n més». */
-export const LIMIT_OPCIONS_FACETA = 8
-
-/**
- * Lo que se enseña de una faceta: con texto en su buscador, todo lo que casa (sin acentos); si no,
- * las primeras `limit` (o todas con `totes`) y, además, las marcadas que queden más abajo (una
- * opción marcada no se esconde nunca).
- */
-export function opcionsVisibles<O extends { text: string; seleccionat: boolean }>(
-  opcions: readonly O[], o: { cerca?: string; totes?: boolean; limit?: number } = {},
-): { visibles: O[]; amagades: number } {
-  const q = senseAccents(o.cerca ?? '')
-  if (q) {
-    const visibles = opcions.filter((x) => x.seleccionat || senseAccents(x.text).includes(q))
-    return { visibles, amagades: 0 }
-  }
-  const limit = o.limit ?? LIMIT_OPCIONS_FACETA
-  if (o.totes || opcions.length <= limit) return { visibles: [...opcions], amagades: 0 }
-  const visibles = opcions.filter((x, i) => i < limit || x.seleccionat)
-  return { visibles, amagades: opcions.length - visibles.length }
-}
+/** «Mostra'n més» y el buscador de la faceta: ahora en `lib/facetes.ts` (se reexportan por su test). */
+export { LIMIT_OPCIONS_FACETA, opcionsVisibles }
 
 // ---------------------------------------------------------------------------
 // Lectura defensiva de las RPC
@@ -431,6 +387,17 @@ export function columna(c: ClauColumna): ColumnaSortides {
   return PER_CLAU.get(c)!
 }
 
+/** El ancho medio de un carácter de cabecera (`text-sm`, `font-medium`), con margen: mejor esconder una columna que desbordar. */
+export const AMPLE_CARACTER_CAPCALERA = 8.5
+/** El relleno horizontal de una cabecera (`px-2` de `ui/table`). */
+export const PADDING_CAPCALERA = 16
+
+/** El mínimo de una cabecera que parte por palabras: la palabra más larga, la flecha y el relleno. */
+export function ampleMinCapcalera(text: string, ampleFletxa: number): number {
+  const paraula = Math.max(0, ...text.split(/\s+/).map((p) => [...p].length))
+  return Math.ceil(paraula * AMPLE_CARACTER_CAPCALERA) + Math.max(0, ampleFletxa) + PADDING_CAPCALERA
+}
+
 /** El tope de columnas visibles por punto de corte (además del ancho real). */
 export const MAX_COLUMNES: Record<PuntTaula, number> = { base: 4, md: 7, lg: 10, xl: 13 }
 
@@ -454,9 +421,17 @@ export function commutaColumna(seleccio: readonly ClauColumna[], c: ClauColumna)
  * corte (las de móvil antes) y por orden del registro— se van sumando mientras quepan: como mucho
  * `MAX_COLUMNES[punt]`, y la suma de anchos mínimos no puede pasar de `ample` (el ancho medido del
  * contenedor; 0 = aún sin medir: solo el tope). Las visibles, en el orden del registro.
+ *
+ * `capcalera` (01-12-2026, flechas de ordenar en todas las cabeceras): el texto de cada cabecera
+ * y lo que añade la flecha (`AMPLE_FLETXA_PX` de `components/taula/CapOrdenable`, que este módulo
+ * puro no importa). La cabecera parte por palabras, así que su mínimo es la palabra más larga +
+ * la flecha + el relleno (`ampleMinCapcalera`); la columna necesita lo mayor entre eso y su
+ * `minAmple` (el de las celdas). Sumar la flecha a ciegas a todas escondía los kilos en un móvil
+ * de 390 px y la modalidad a 1280, sin que ninguna cabecera lo necesitara.
  */
 export function columnesVisibles(
   seleccio: readonly ClauColumna[], ample: number, punt: PuntTaula,
+  capcalera?: { text: (c: ClauColumna) => string; ampleFletxa: number },
 ): { visibles: ClauColumna[]; amagades: ClauColumna[] } {
   const sel = normalitzaSeleccio(seleccio)
   const prioritat = [...sel].sort((a, b) => {
@@ -471,11 +446,14 @@ export function columnesVisibles(
   let suma = 0
   for (const c of prioritat) {
     const col = columna(c)
-    const cabPerAmple = ample <= 0 || suma + col.minAmple <= ample
+    const minim = capcalera
+      ? Math.max(col.minAmple, ampleMinCapcalera(capcalera.text(c), capcalera.ampleFletxa))
+      : col.minAmple
+    const cabPerAmple = ample <= 0 || suma + minim <= ample
     // La obligatoria entra siempre (si no, no habría tabla).
     if (col.obligatoria || (dins.size < cap && cabPerAmple)) {
       dins.add(c)
-      suma += col.minAmple
+      suma += minim
     }
   }
   return { visibles: sel.filter((c) => dins.has(c)), amagades: sel.filter((c) => !dins.has(c)) }
@@ -484,6 +462,102 @@ export function columnesVisibles(
 /** El punto de corte de la ventana a partir de los de `usePuntTall`. */
 export function puntDe(md: boolean, lg: boolean, xl: boolean): PuntTaula {
   return xl ? 'xl' : lg ? 'lg' : md ? 'md' : 'base'
+}
+
+// ---------------------------------------------------------------------------
+// El orden de la tabla (flechas en la cabecera, 01-12-2026)
+// ---------------------------------------------------------------------------
+//
+// Toda columna ordena, y el orden lo hace el SERVIDOR (`sortides_llistat`, `p_ordre =
+// <col>_<dir>`, migración 20270627100000): la tabla va paginada, así que ordenar en el navegador
+// solo ordenaría la página. Las columnas son las del registro, con el mismo identificador que la
+// lista blanca de la RPC. La URL lleva `?ordre=col.dir` (`useOrdreTaula`); los seis valores de
+// antes del desplegable siguen valiendo por `EQUIVALENCIES_ORDRE_SORTIDES`.
+
+/** Las columnas que ordenan (solo `col`, `tipus` y `primer`: no se ordena en el navegador). */
+export const COLS_ORDRE_SORTIDES: readonly ColOrdre<SortidaFila>[] = COLUMNES_TAULA.map((c) => ({
+  col: c.clau,
+  tipus: c.clau === 'data' ? 'data' : c.numerica ? 'nombre' : 'text',
+}))
+
+/** El orden de siempre: las salidas más recientes primero. */
+export const ORDRE_SORTIDES_PER_DEFECTE: Ordre = { col: 'data', dir: 'desc' }
+
+/** Los valores de `?ordre=` del desplegable de antes (un enlace guardado sigue ordenando igual). */
+export const EQUIVALENCIES_ORDRE_SORTIDES: Readonly<Record<string, Ordre>> = {
+  data_desc: { col: 'data', dir: 'desc' },
+  data_asc: { col: 'data', dir: 'asc' },
+  kg_desc: { col: 'kg_sortida', dir: 'desc' },
+  ofertant: { col: 'ofertant', dir: 'asc' },
+  receptor: { col: 'receptor', dir: 'asc' },
+  producte: { col: 'producte', dir: 'asc' },
+}
+
+/** «Data (descendent)»: el orden en texto, para la cabecera del PDF y la hoja de filtros. */
+export function textOrdreSortides(o: Ordre, t: T): string {
+  const col = PER_CLAU.get(o.col as ClauColumna)
+  return t('ord.opcio', { col: col ? t(col.etiqueta) : o.col, dir: t(o.dir === 'asc' ? 'ord.asc' : 'ord.desc') })
+}
+
+// ---------------------------------------------------------------------------
+// El PDF del listado (01-12-2026): las columnas que el usuario tiene elegidas en «Columnes»
+// ---------------------------------------------------------------------------
+//
+// El Excel lleva TODAS las columnas (`COLUMNES_EXCEL`, más abajo); el PDF, A4 apaisado, solo las
+// elegidas en el menú «Columnes» (aunque en la pantalla de ahora alguna no quepa), en el orden
+// del registro y con el mismo texto que la celda de la tabla.
+
+const PES_PDF: Record<ClauColumna, number> = {
+  data: 7, ofertant: 15, producte: 12, varietat: 10, familia: 10, receptor: 15, kg_sortida: 7, kg_recollits: 7,
+  modalitat: 9, tipus_operacio: 10, estat: 9, causa: 13, subcausa: 13, zona: 10, responsable: 11, projecte: 13,
+  coste_kg: 6, valor_cost: 8,
+}
+
+/** El valor de una columna para el PDF (el mismo que pinta la celda, sin las líneas de apoyo). */
+function valorPdf(c: ClauColumna, f: SortidaFila, t: T): string | number | null {
+  switch (c) {
+    case 'data': return f.data_sortida || null
+    case 'ofertant': return f.productor_nom
+    case 'producte': return f.producto
+    case 'varietat': return f.variedad
+    case 'familia': return f.familia
+    case 'receptor': return f.entidad_nom
+    case 'kg_sortida': return f.kg_sortida
+    case 'kg_recollits': return f.kg_recollits
+    case 'modalitat': return t(clauModalitat(f.modalitat))
+    case 'tipus_operacio': return t(clauTipusOperacio(f.tipus_operacio))
+    case 'estat': return t(clauEstat(f.estat))
+    case 'causa': return f.causa_nom ?? f.causa_codigo
+    case 'subcausa': return f.subcausa_nom ?? f.subcausa_codigo
+    case 'zona': return f.zona
+    case 'responsable': return f.responsable_nom
+    case 'projecte': return textProjecteONull(f.projecte_codi, f.projecte_nom)
+    case 'coste_kg': return f.coste_kg === null ? null : preu(f.coste_kg)
+    case 'valor_cost': return f.valor_cost
+  }
+}
+
+const TIPUS_PDF: Partial<Record<ClauColumna, ColExport<SortidaFila>['tipus']>> = {
+  data: 'data', kg_sortida: 'kg', kg_recollits: 'kg', valor_cost: 'euro',
+}
+
+/** Las columnas del PDF: las de la selección (normalizada), en el orden del registro. */
+export function colsPdfSortides(seleccio: readonly ClauColumna[], t: T): ColExport<SortidaFila>[] {
+  return normalitzaSeleccio(seleccio).map((c) => {
+    const col = columna(c)
+    return {
+      clau: c,
+      capcalera: t(col.etiqueta),
+      valor: (f: SortidaFila) => valorPdf(c, f, t),
+      tipus: TIPUS_PDF[c] ?? 'text',
+      pdf: { pes: PES_PDF[c], ...(col.numerica ? { alinea: 'dreta' as const } : {}) },
+    }
+  })
+}
+
+/** La definición del PDF de la pestaña «Sortides». */
+export function defPdfSortides(seleccio: readonly ClauColumna[], t: T): DefExport<SortidaFila> {
+  return { nom: 'entrades-sortides', titol: `${t('sort.title')} · ${t('sort.full_sortides')}`, columnes: colsPdfSortides(seleccio, t) }
 }
 
 // ---------------------------------------------------------------------------

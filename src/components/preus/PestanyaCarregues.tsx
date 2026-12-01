@@ -13,17 +13,26 @@ import { AlertTriangle, Download, Info, RefreshCw, RotateCcw, XCircle } from 'lu
 import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
 import { textError } from '../../lib/textError'
-import { dataCurta, dataHora } from '../../lib/format'
+import { avuiLocal, dataCurta, dataHora } from '../../lib/format'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
 import { refrescaComptadors } from '../../lib/pendentsEquip'
 import {
   COLUMNES_CARREGA, COLUMNES_ESTAT_FONT, accionsCarregues, actualitzaFont, claveMes, descarregaFitxerCarrega, fixaFont,
   marcaCarrega, mesActual, mesDeData, pasCarrega, rutaPreusMes,
   type AccionsCarregues, type CarregaPreus, type EstatFont, type FontDescarrega,
 } from '../../lib/preus'
-import Desplegable from '../Desplegable'
 import BotoIcona from '../BotoIcona'
 import DialegMotiu from '../DialegMotiu'
 import { FilaCasella } from '../Casella'
+import LlistatAmbFiltres from '../filtres/LlistatAmbFiltres'
+import CapOrdenable from '../taula/CapOrdenable'
+import SelectorOrdre from '../taula/SelectorOrdre'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -38,6 +47,50 @@ const ESTIL_ESTAT: Record<CarregaPreus['estat'], string> = {
   validada: 'bg-exito-fondo text-exito',
   descartada: 'bg-muted text-muted-foreground',
 }
+
+// --- Filtros (filtros unificados, 01-12-2026) ---------------------------------------------------
+// El desplegable «Font» pasó al panel, con el estado de la carga, su origen y la fecha de la fuente.
+// Sin buscador: no hay texto que buscar. Se recuerda en este navegador, no en la URL.
+const ESTATS_CARREGA = ['pendent', 'validada', 'descartada'] as const
+const CLAU_FILTRES_CARREGUES = 'equip-preus-carregues'
+const DEF_CARREGUES: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'font', tipus: 'tancada', valors: ['gencat', 'mercabarna'] },
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_CARREGA },
+    { clau: 'origen', tipus: 'tancada', valors: ['job', 'manual'] },
+  ],
+  rangs: [{ clau: 'periode', desde: 'desde', hasta: 'hasta' }],
+  cerca: false,
+}
+const DC_CARREGUES: DefClient<CarregaPreus> = {
+  dims: [
+    { clau: 'font', valor: (c) => c.font },
+    { clau: 'estat', valor: (c) => c.estat },
+    { clau: 'origen', valor: (c) => c.origen },
+  ],
+  rangs: [{ clau: 'periode', data: (c) => c.data_font }],
+}
+const ETIQUETA_DIM_CARREGUES: Record<string, string> = {
+  font: 'preu.c_source', estat: 'preu.c_state', origen: 'preu.f_origen',
+}
+const OBERTES_CARREGUES = ['font', 'estat']
+
+// --- Orden por columna: por defecto, la más reciente primero (la consulta) -----------------------
+const ORDRE_CARREGUES_DEFECTE: Ordre = { col: 'baixada', dir: 'desc' }
+/**
+ * Columnas por el ancho del CONTENEDOR (`@container`), no de la ventana: el panel de filtros
+ * abierto se come ~270 px. «Files» desde `@lg` (512 px); «Baixada» y las acciones en fila desde
+ * `@2xl` (672 px). Por debajo, el desplegable «Ordena».
+ */
+const AMPLE_TOTES_CARREGUES = 672
+const COLS_CARREGUES: readonly ColOrdre<CarregaPreus>[] = [
+  { col: 'font', tipus: 'text', valor: (c) => c.font },
+  { col: 'data_font', tipus: 'data', valor: (c) => c.data_font },
+  { col: 'baixada', tipus: 'data', valor: (c) => c.created_at },
+  { col: 'files', tipus: 'nombre', valor: (c) => c.files },
+  // El estado, en el orden del circuito (pendiente → validada → descartada).
+  { col: 'estat', tipus: 'nombre', primer: 'asc', valor: (c) => ESTATS_CARREGA.indexOf(c.estat) },
+]
 
 interface PropsFont {
   estat: EstatFont
@@ -170,7 +223,9 @@ export default function PestanyaCarregues({ potAprovar, esSuperAdmin }: { potApr
   const [carregant, setCarregant] = useState(true)
   const [error, setError] = useState(false)
   const [ocupat, setOcupat] = useState(false)
-  const [filtre, setFiltre] = useState('')
+  const fm = useFiltresMultiples(CLAU_FILTRES_CARREGUES, DEF_CARREGUES)
+  const ord = useOrdreTaula({ cols: COLS_CARREGUES, perDefecte: ORDRE_CARREGUES_DEFECTE })
+  const [refTaula, ampleTaula] = useAmpleElement()
   const [descartant, setDescartant] = useState<string | null>(null)
 
   const carrega = useCallback(async () => {
@@ -190,7 +245,25 @@ export default function PestanyaCarregues({ potAprovar, esSuperAdmin }: { potApr
     return () => { viu = false }
   }, [carrega])
 
-  const visibles = useMemo(() => carregues.filter((c) => !filtre || c.font === filtre), [carregues, filtre])
+  const { files: filtrades, facetes } = useMemo(
+    () => calculaFacetes(carregues, DC_CARREGUES, DEF_CARREGUES, fm.filtres), [carregues, fm.filtres])
+  const visibles = useMemo(() => ordenaFiles(filtrades, COLS_CARREGUES, ord.ordre), [filtrades, ord.ordre])
+  const textValor = useCallback((dim: string, v: string | null): string => {
+    if (v === null) return t('pf.sense_valor')
+    if (dim === 'font') return t(`preu.font_${v}`)
+    if (dim === 'estat') return t(`preu.estat_${v}`)
+    if (dim === 'origen') return t(`preu.origen_${v}`)
+    return v
+  }, [t])
+  const etiquetaDim = useCallback((dim: string) => t(ETIQUETA_DIM_CARREGUES[dim] ?? dim), [t])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_CARREGUES, facetes, fm.filtres, { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES_CARREGUES }),
+    [facetes, fm.filtres, etiquetaDim, textValor],
+  )
+  const textXip = (x: XipDef) => textXipDe(x, partsXip(x, {
+    etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('preu.c_source_date'), t,
+  }))
+  const periode = periodeDe(DEF_CARREGUES, fm, 'periode', { t, etiqueta: t('preu.c_source_date'), rapids: true, avui: avuiLocal() })
   const diesMes = useMemo(() => {
     const ara = mesActual()
     return carregues.filter((c) => {
@@ -236,11 +309,6 @@ export default function PestanyaCarregues({ potAprovar, esSuperAdmin }: { potApr
     await carrega()
   }
 
-  const opcionsFiltre = [
-    { valor: 'gencat', text: t('preu.font_gencat') },
-    { valor: 'mercabarna', text: t('preu.font_mercabarna') },
-  ]
-
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">{t('preu.loads_subtitle')}</p>
@@ -255,73 +323,100 @@ export default function PestanyaCarregues({ potAprovar, esSuperAdmin }: { potApr
         ))}
       </div>
 
-      <div className="max-w-xs space-y-1.5">
-        <Label htmlFor="carrega-font">{t('preu.c_source')}</Label>
-        <Desplegable id="carrega-font" value={filtre} onChange={setFiltre} opcions={opcionsFiltre} buit={t('preu.all_sources')} />
-      </div>
+      <LlistatAmbFiltres
+        id="carrega-pf"
+        fm={fm}
+        seccions={seccions}
+        textXip={textXip}
+        periodes={[periode]}
+        n={carregant ? null : visibles.length}
+        total={carregues.length}
+        eines={(
+          // Con «Baixada» o «Files» escondidas (y sus flechas), el orden también como desplegable.
+          ampleTaula > 0 && ampleTaula < AMPLE_TOTES_CARREGUES && (
+          <SelectorOrdre id="carrega-ordre" className="w-full sm:w-72" ordre={ord.ordre} onCanvi={ord.posa}
+            perDefecte={ORDRE_CARREGUES_DEFECTE} cols={[
+              { col: 'font', etiqueta: t('preu.c_source') },
+              { col: 'data_font', etiqueta: t('preu.c_source_date') },
+              { col: 'baixada', etiqueta: t('preu.c_downloaded') },
+              { col: 'files', etiqueta: t('preu.c_rows') },
+              { col: 'estat', etiqueta: t('preu.c_state') },
+            ]} />
+          )
+        )}
+      >
+        {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
+        {error && <p className="text-sm text-destructive">{t('c.load_error')}</p>}
+        {!carregant && visibles.length === 0 && (
+          <p className="text-sm text-muted-foreground">{t(carregues.length === 0 ? 'preu.no_loads' : 'preu.no_loads_match')}</p>
+        )}
 
-      {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
-      {error && <p className="text-sm text-destructive">{t('c.load_error')}</p>}
-      {!carregant && visibles.length === 0 && <p className="text-sm text-muted-foreground">{t('preu.no_loads')}</p>}
-
-      {visibles.length > 0 && (
-        <Table data-testid="carregues-taula">
-          <TableHeader>
-            <TableRow>
-              <TableHead className="text-center whitespace-normal">{t('preu.c_source')}</TableHead>
-              <TableHead className="text-center whitespace-normal">{t('preu.c_source_date')}</TableHead>
-              <TableHead className="hidden text-center whitespace-normal md:table-cell">{t('preu.c_downloaded')}</TableHead>
-              <TableHead className="hidden text-center whitespace-normal sm:table-cell">{t('preu.c_rows')}</TableHead>
-              <TableHead className="text-center whitespace-normal">{t('preu.c_state')}</TableHead>
-              <TableHead className="w-15 text-center whitespace-normal md:w-22">
-                <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {visibles.map((c) => (
-              <TableRow key={c.id} data-carrega={c.id}>
-                <TableCell className="text-center whitespace-normal">
-                  {t(`preu.font_${c.font}`)}
-                  <span className="block text-xs text-muted-foreground">{t(`preu.origen_${c.origen}`)}</span>
-                </TableCell>
-                <TableCell className="text-center tabular-nums whitespace-normal">
-                  {dataCurta(c.data_font)}
-                  {c.font === 'gencat' && c.periode_fins && (
-                    <span className="block text-xs text-muted-foreground">
-                      {t('preu.until', { m: `${t(`preu.mes_${mesDeData(c.periode_fins)?.mes ?? 1}`)} ${mesDeData(c.periode_fins)?.exercici ?? ''}` })}
-                    </span>
-                  )}
-                </TableCell>
-                <TableCell className="hidden text-center tabular-nums text-muted-foreground md:table-cell">{dataHora(c.created_at)}</TableCell>
-                <TableCell className="hidden text-center tabular-nums sm:table-cell">
-                  {c.files}
-                  <span className="block text-xs text-muted-foreground">{t('preu.n_products', { n: c.productes })}</span>
-                </TableCell>
-                <TableCell className="text-center whitespace-normal">
-                  <Badge className={ESTIL_ESTAT[c.estat]} title={t(`preu.estat_${c.estat}_desc`)}>{t(`preu.estat_${c.estat}`)}</Badge>
-                  {c.motiu && <span className="block text-xs break-words text-muted-foreground">{c.motiu}</span>}
-                  <PasDeCarrega carrega={c} />
-                </TableCell>
-                <TableCell>
-                  <div className="flex flex-col items-center justify-center gap-1 md:flex-row">
-                    <BotoIcona icona={Download} etiqueta={t('preu.a_download')} onClick={() => void descarrega(c.id)}
-                      data-testid="carrega-descarrega" />
-                    {potAprovar && c.estat === 'pendent' && (
-                      <BotoIcona icona={XCircle} etiqueta={t('preu.a_discard')} className="text-destructive hover:text-destructive"
-                        disabled={ocupat} onClick={() => setDescartant(c.id)} />
-                    )}
-                    {potAprovar && c.estat === 'descartada' && (
-                      <BotoIcona icona={RotateCcw} etiqueta={t('preu.a_restore')} disabled={ocupat}
-                        onClick={() => void marca(c.id, 'pendent', null)} />
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+        {/* El contenedor que miden las columnas (`@container`) y `useAmpleElement`. */}
+        <div ref={refTaula} className="@container min-w-0">
+          {visibles.length > 0 && (
+            <Table data-testid="carregues-taula">
+              <TableHeader>
+                <TableRow>
+                  <CapOrdenable col="font" ordre={ord.ordre} onAlterna={ord.alterna}>{t('preu.c_source')}</CapOrdenable>
+                  <CapOrdenable col="data_font" ordre={ord.ordre} onAlterna={ord.alterna}>{t('preu.c_source_date')}</CapOrdenable>
+                  <CapOrdenable col="baixada" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden @2xl:table-cell">
+                    {t('preu.c_downloaded')}
+                  </CapOrdenable>
+                  <CapOrdenable col="files" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden @lg:table-cell">
+                    {t('preu.c_rows')}
+                  </CapOrdenable>
+                  <CapOrdenable col="estat" ordre={ord.ordre} onAlterna={ord.alterna}>{t('preu.c_state')}</CapOrdenable>
+                  <TableHead className="w-15 text-center whitespace-normal @2xl:w-22">
+                    <span className="sr-only @2xl:not-sr-only">{t('doc.c_actions')}</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibles.map((c) => (
+                  <TableRow key={c.id} data-carrega={c.id}>
+                    <TableCell className="text-center whitespace-normal">
+                      {t(`preu.font_${c.font}`)}
+                      <span className="block text-xs text-muted-foreground">{t(`preu.origen_${c.origen}`)}</span>
+                    </TableCell>
+                    <TableCell className="text-center tabular-nums whitespace-normal">
+                      {dataCurta(c.data_font)}
+                      {c.font === 'gencat' && c.periode_fins && (
+                        <span className="block text-xs text-muted-foreground">
+                          {t('preu.until', { m: `${t(`preu.mes_${mesDeData(c.periode_fins)?.mes ?? 1}`)} ${mesDeData(c.periode_fins)?.exercici ?? ''}` })}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden text-center tabular-nums text-muted-foreground @2xl:table-cell">{dataHora(c.created_at)}</TableCell>
+                    <TableCell className="hidden text-center tabular-nums @lg:table-cell">
+                      {c.files}
+                      <span className="block text-xs text-muted-foreground">{t('preu.n_products', { n: c.productes })}</span>
+                    </TableCell>
+                    <TableCell className="text-center whitespace-normal">
+                      <Badge className={ESTIL_ESTAT[c.estat]} title={t(`preu.estat_${c.estat}_desc`)}>{t(`preu.estat_${c.estat}`)}</Badge>
+                      {c.motiu && <span className="block text-xs break-words text-muted-foreground">{c.motiu}</span>}
+                      <PasDeCarrega carrega={c} />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col items-center justify-center gap-1 @2xl:flex-row">
+                        <BotoIcona icona={Download} etiqueta={t('preu.a_download')} onClick={() => void descarrega(c.id)}
+                          data-testid="carrega-descarrega" />
+                        {potAprovar && c.estat === 'pendent' && (
+                          <BotoIcona icona={XCircle} etiqueta={t('preu.a_discard')} className="text-destructive hover:text-destructive"
+                            disabled={ocupat} onClick={() => setDescartant(c.id)} />
+                        )}
+                        {potAprovar && c.estat === 'descartada' && (
+                          <BotoIcona icona={RotateCcw} etiqueta={t('preu.a_restore')} disabled={ocupat}
+                            onClick={() => void marca(c.id, 'pendent', null)} />
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </div>
+      </LlistatAmbFiltres>
 
       <DialegMotiu
         obert={descartant !== null}

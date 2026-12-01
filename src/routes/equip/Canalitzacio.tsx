@@ -13,6 +13,10 @@
 //    una aproximación honesta —lo que se puede decir con lo que hay— y el detalle es quien
 //    manda. Se escribe porque la alternativa era traerse el ciclo entero de cada lote para
 //    pintar una tabla.
+//
+// Flechas en la cabecera (01-12-2026), con el orden en la URL (`?ordre=col.dir`). Al entrar, el de
+// siempre: el lote más reciente primero (`created_at`, el de la RPC), que no es ninguna columna.
+// Por debajo de `xl`, el desplegable «Ordena».
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -21,16 +25,20 @@ import { useT } from '../../lib/i18n'
 import { useAppContext } from '../../hooks/useAppContext'
 import { filtraCerca } from '../../lib/cerca'
 import { useCerca } from '../../hooks/useCerca'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
 import { textError } from '../../lib/textError'
 import { avisosSenseEnviarPerOferta, lotsActius } from '../../lib/canalitzacio'
 import type { LotActiu } from '../../lib/canalitzacio'
 import { clauPas, escalaCanal, PASSOS_FASE_CLAUS } from '../../lib/passosCanalitzacio'
-import type { FetsCanal } from '../../lib/passosCanalitzacio'
+import type { FetsCanal, PasEscala } from '../../lib/passosCanalitzacio'
 import type { ConvenioEstado, EstadoAlbaran, EstadoExcedente } from '../../types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import BotoIcona from '../../components/BotoIcona'
 import { FilaClicable } from '../../components/FilaClicable'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import DialegNovaOfertaAssistida from '../../components/equip/DialegNovaOfertaAssistida'
 import DialegOperacioRealitzada from '../../components/equip/DialegOperacioRealitzada'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -108,6 +116,29 @@ function fetsDeLaFila(l: LotActiu): FetsCanal {
   }
 }
 
+/** Un lote con lo que la tabla calcula de él: el paso en el que está y los avisos sin enviar. */
+interface FilaLot {
+  l: LotActiu
+  ara: PasEscala | undefined
+  /** Lo que toca, ya traducido (ordenar por «Acció pendent» agrupa lo que hay que hacer). */
+  textAccio: string
+  /** `null` = no se sabe. */
+  nEnviar: number | null
+}
+
+/** El de siempre (lo más reciente primero): la columna `data` no se pinta, no hay flecha activa. */
+const ORDRE_DEFECTE: Ordre = { col: 'data', dir: 'desc' }
+const COLS: readonly ColOrdre<FilaLot>[] = [
+  { col: 'data', tipus: 'data', valor: (f) => f.l.created_at },
+  { col: 'ref', tipus: 'text', valor: (f) => f.l.id_excedente },
+  { col: 'productor', tipus: 'text', valor: (f) => f.l.productor },
+  { col: 'fase', tipus: 'nombre', primer: 'asc', valor: (f) => f.ara?.fase ?? 5 },
+  { col: 'accio', tipus: 'text', valor: (f) => f.textAccio },
+  { col: 'kg', tipus: 'nombre', valor: (f) => f.l.kg_total },
+  { col: 'pendents', tipus: 'nombre', valor: (f) => f.l.n_per_aprovar },
+  { col: 'missatges', tipus: 'nombre', valor: (f) => f.nEnviar },
+]
+
 export default function Canalitzacio() {
   const { t } = useT()
   const [files, setFiles] = useState<LotActiu[]>([])
@@ -137,9 +168,21 @@ export default function Canalitzacio() {
   // Las cerradas fuera (puntos 4-6, fase 1, 19-11-2026): `canalitzacions_actives` también las
   // devuelve, pero aquí ya no hay nada que hacer con ellas y viven en Ofertes › Històric. El
   // filtro va en el cliente para no tocar la RPC (sin migración).
-  const visibles = useMemo(() => {
-    return filtraCerca(files.filter((f) => f.estado !== 'cerrada'), q, (f) => [f.id_excedente, f.productor])
-  }, [files, q])
+  const ord = useOrdreTaula({ cols: COLS, perDefecte: ORDRE_DEFECTE, url: 'ordre' })
+  const visibles = useMemo((): FilaLot[] => {
+    const lots = filtraCerca(files.filter((f) => f.estado !== 'cerrada'), q, (f) => [f.id_excedente, f.productor])
+    const files2 = lots.map((l): FilaLot => {
+      const escala = escalaCanal(fetsDeLaFila(l))
+      const ara = escala.find((e) => e.estat === 'ara') ?? escala.find((e) => e.estat === 'bloquejat')
+      return {
+        l,
+        ara,
+        textAccio: ara ? t(`canal.${clauPas(ara)}_t`) : t('canalz.res_pendent'),
+        nEnviar: perEnviar === null ? null : (perEnviar[l.excedente_id] ?? 0),
+      }
+    })
+    return ordenaFiles(files2, COLS, ord.ordre)
+  }, [files, q, t, perEnviar, ord.ordre])
 
   return (
     <div className="space-y-4">
@@ -173,12 +216,26 @@ export default function Canalitzacio() {
           <CardTitle className="text-base">
             {t('canalz.list_title', { n: visibles.length })}
           </CardTitle>
-          <Input
-            className="sm:max-w-xs"
-            placeholder={t('canalz.search')}
-            value={cerca}
-            onChange={(e) => setCerca(e.target.value)}
-          />
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+            <Input
+              className="sm:max-w-xs"
+              placeholder={t('canalz.search')}
+              aria-label={t('c.search')}
+              value={cerca}
+              onChange={(e) => setCerca(e.target.value)}
+            />
+            {/* Por debajo de `xl` alguna columna no se ve, y su flecha tampoco: el desplegable. */}
+            <SelectorOrdre id="canalz-ordre" className="sm:w-64 xl:hidden" ordre={ord.ordre} onCanvi={ord.posa}
+              perDefecte={ORDRE_DEFECTE} cols={[
+                { col: 'ref', etiqueta: t('canalz.c_ref') },
+                { col: 'productor', etiqueta: t('canalz.c_productor') },
+                { col: 'fase', etiqueta: t('canalz.c_fase') },
+                { col: 'accio', etiqueta: t('canalz.c_accio') },
+                { col: 'kg', etiqueta: t('canalz.c_kg') },
+                { col: 'pendents', etiqueta: t('canalz.c_pendents') },
+                { col: 'missatges', etiqueta: t('cfase.c_missatges') },
+              ]} />
+          </div>
         </CardHeader>
         <CardContent>
           {error && <p className="mb-3 text-sm text-error">{error}</p>}
@@ -200,28 +257,36 @@ export default function Canalitzacio() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('canalz.c_ref')}</TableHead>
-                  <TableHead className="hidden xl:table-cell">{t('canalz.c_productor')}</TableHead>
-                  <TableHead className="w-32 lg:w-36">{t('canalz.c_fase')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('canalz.c_accio')}</TableHead>
-                  <TableHead className="hidden w-28 md:table-cell">{t('canalz.c_kg')}</TableHead>
-                  <TableHead className="hidden w-24 xl:table-cell">{t('canalz.c_pendents')}</TableHead>
-                  <TableHead className="hidden w-24 xl:table-cell">{t('cfase.c_missatges')}</TableHead>
+                  <CapOrdenable col="ref" ordre={ord.ordre} onAlterna={ord.alterna}>{t('canalz.c_ref')}</CapOrdenable>
+                  <CapOrdenable col="productor" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden xl:table-cell">
+                    {t('canalz.c_productor')}
+                  </CapOrdenable>
+                  <CapOrdenable col="fase" ordre={ord.ordre} onAlterna={ord.alterna} className="w-32 lg:w-36">
+                    {t('canalz.c_fase')}
+                  </CapOrdenable>
+                  <CapOrdenable col="accio" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden lg:table-cell">
+                    {t('canalz.c_accio')}
+                  </CapOrdenable>
+                  <CapOrdenable col="kg" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-28 md:table-cell">
+                    {t('canalz.c_kg')}
+                  </CapOrdenable>
+                  <CapOrdenable col="pendents" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-28 xl:table-cell">
+                    {t('canalz.c_pendents')}
+                  </CapOrdenable>
+                  <CapOrdenable col="missatges" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-28 xl:table-cell">
+                    {t('cfase.c_missatges')}
+                  </CapOrdenable>
                   <TableHead className="w-15 md:w-16"><span className="sr-only">{t('doc.c_actions')}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {visibles.map((l) => {
-                  const escala = escalaCanal(fetsDeLaFila(l))
-                  const ara = escala.find((e) => e.estat === 'ara')
-                    ?? escala.find((e) => e.estat === 'bloquejat')
-                  const nEnviar = perEnviar === null ? null : (perEnviar[l.excedente_id] ?? 0)
+                {visibles.map(({ l, ara, textAccio, nEnviar }) => {
                   const ruta = `/equip/canalitzacio/${l.excedente_id}`
                   // «Acció pendent» (fase 8 de la revisión del 08-10-2026): qué toca ahora; si
                   // está bloqueado, por qué. Sale en su columna desde `lg` y bajo la fase antes.
                   const accio = ara ? (
                     <>
-                      <p className="text-sm">{t(`canal.${clauPas(ara)}_t`)}</p>
+                      <p className="text-sm">{textAccio}</p>
                       {ara.estat === 'bloquejat' && ara.motiuKey && (
                         <p className="mt-1 text-xs text-aviso">{t(ara.motiuKey)}</p>
                       )}

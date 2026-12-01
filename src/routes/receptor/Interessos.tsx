@@ -26,14 +26,16 @@
 // recogido de todos sus productos a la vez. Arriba de la lista, un bloque con las solicitudes que
 // tienen alguna recogida por registrar.
 
-import BarraFiltres from '../../components/BarraFiltres'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
 import { useTerritori } from '../../hooks/useTerritori'
 import { provinciesDe } from '../../lib/territori'
-import { useFiltresLlistat } from '../../hooks/useFiltresLlistat'
-import { filtraLlistat, opcionsDisponibles, type Dimensio } from '../../lib/filtres'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
 import { carregaContraparts, marcaLlegits } from '../../lib/avisos'
 import type { Contrapart } from '../../lib/avisos'
-import { modalitatsOferta, textModalitats } from '../../lib/modalitats'
+import { MODALITATS_IDS, modalitatsOferta, textModalitats } from '../../lib/modalitats'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { cn } from '../../lib/utils'
@@ -42,7 +44,7 @@ import { useOrganitzacio } from '../../hooks/useAppContext'
 import { useDialegPerUrl } from '../../hooks/useDialegPerUrl'
 import { estatSimpleInteres, llegendaSimpleInteres, puntInteres } from '../../lib/procesOferta'
 import type { FetsInteres, PuntProces } from '../../lib/procesOferta'
-import { dataCurta, diaMes, kg, preu } from '../../lib/format'
+import { avuiMadrid, dataCurta, diaMes, kg, preu } from '../../lib/format'
 import type { AlbaranBandeja } from '../../lib/albarans'
 import type { EstadoAlbaran, OfertaRespuesta } from '../../types'
 import LlegendaEstats from '../../components/proces/LlegendaEstats'
@@ -102,6 +104,36 @@ interface CanalAmbOferta {
   // La oferta, con las columnas de `OfertaReceptor`: la fila abre su detalle (28-09-2026).
   excedentes: OfertaReceptor | null
 }
+
+// ---------------------------------------------------------------------------
+// Los filtros del Històric (filtros unificados, 01-12-2026): el panel lateral común, plegado de
+// entrada, con selección múltiple y contadores (`facetesClient`, sobre las entregas ya cargadas).
+// Las mismas dimensiones que la barra de antes y el rango «Data de recepció», con periodos
+// rápidos. Se recuerdan por entidad con la clave de siempre (`receptor-historic:<entidad>`; lo
+// guardado por la barra vieja se lee y se traduce). Sin URL: la pantalla no tiene enlaces propios.
+// ---------------------------------------------------------------------------
+
+const DEF_HISTORIC: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'provincia', tipus: 'oberta' },
+    { clau: 'producte', tipus: 'oberta' },
+    { clau: 'modalitat', tipus: 'tancada', valors: MODALITATS_IDS, ambNull: true },
+    { clau: 'ofertant', tipus: 'oberta' },
+    { clau: 'comarca', tipus: 'oberta' },
+  ],
+}
+
+/** La etiqueta de cada dimensión (literales: los ve `tests/cobertura.test.ts`). */
+const ETIQUETA_HISTORIC: Record<string, string> = {
+  provincia: 'fl.d_provincia',
+  producte: 'fl.d_producte',
+  modalitat: 'fl.d_modalitat',
+  ofertant: 'fl.d_ofertant',
+  comarca: 'fl.d_comarca',
+}
+
+/** Las secciones que se abren desplegadas. */
+const OBERTES_HISTORIC = ['modalitat'] as const
 
 /** Un albarán anulado o rectificado no cuenta: la entrega vuelve a estar donde estaba. */
 const ALBARA_VIU: EstadoAlbaran[] = ['emitido', 'entregado', 'confirmado', 'conciliado']
@@ -670,17 +702,30 @@ export function Historic() {
   // Filtros (fase 6 de la revisión del 08-10-2026): periodo, producto, modalidad, ofertante y
   // zona. El total de arriba es el de lo filtrado: es lo que se está mirando.
   // La provincia (16-11-2026) sale de la comarca de la oferta, como en el Mercat (`territori.ts`).
-  const fl = useFiltresLlistat(entidadId ? `receptor-historic:${entidadId}` : null)
+  const fm = useFiltresMultiples(entidadId ? `receptor-historic:${entidadId}` : null, DEF_HISTORIC)
   const territori = useTerritori()
-  const dims: Dimensio<CanalAmbOferta>[] = [
-    { clau: 'provincia', etiquetaKey: 'fl.d_provincia', valor: (f) => provinciesDe(null, f.excedentes?.comarca, territori.perComarca) },
-    { clau: 'producte', etiquetaKey: 'fl.d_producte', valor: (f) => f.excedentes?.producto },
-    { clau: 'modalitat', etiquetaKey: 'fl.d_modalitat', valor: (f) => f.excedentes?.modalitat },
-    { clau: 'ofertant', etiquetaKey: 'fl.d_ofertant', valor: (f) => ofertants[f.id]?.contrapart },
-    { clau: 'comarca', etiquetaKey: 'fl.d_comarca', valor: (f) => f.excedentes?.comarca },
-  ]
-  const rang = { data: (f: CanalAmbOferta) => quanRebut(f), desDe: fl.desDe, finsA: fl.finsA }
-  const rebudes = filtraLlistat(totes, dims, fl.valors, rang)
+  const dc: DefClient<CanalAmbOferta> = {
+    dims: [
+      { clau: 'provincia', valor: (f) => provinciesDe(null, f.excedentes?.comarca, territori.perComarca) },
+      { clau: 'producte', valor: (f) => f.excedentes?.producto },
+      { clau: 'modalitat', valor: (f) => f.excedentes?.modalitat },
+      { clau: 'ofertant', valor: (f) => ofertants[f.id]?.contrapart },
+      { clau: 'comarca', valor: (f) => f.excedentes?.comarca },
+    ],
+    rangs: [{ clau: 'periode', data: (f) => quanRebut(f) }],
+    cerca: (f) => [f.excedentes?.producto, f.excedentes?.variedad, ofertants[f.id]?.contrapart, f.excedentes?.comarca],
+  }
+  const { files: rebudes, facetes } = calculaFacetes(totes, dc, DEF_HISTORIC, fm.filtres)
+  const textValor = (dim: string, v: string | null): string => {
+    if (v === null) return t('pf.sense_valor')
+    return dim === 'modalitat' ? t(`od.mod_${v}`) : v
+  }
+  const etiquetaDim = (dim: string) => t(ETIQUETA_HISTORIC[dim] ?? dim)
+  const seccions = seccionsDe(DEF_HISTORIC, facetes, fm.filtres,
+    { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES_HISTORIC })
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('fl.r_recepcio'), t }))
+  const periode = periodeDe(DEF_HISTORIC, fm, 'periode', { t, etiqueta: t('fl.r_recepcio'), rapids: true, avui: avuiMadrid() })
   const totalKg = rebudes.reduce((s, f) => s + (kgRebuts(f) ?? 0), 0)
   const foto = useFotosOfertes(rebudes.map((f) => f.excedentes ?? { producto: null }))
 
@@ -714,52 +759,56 @@ export function Historic() {
       <CardContent className="space-y-2">
         {carregant && <CarregantSeccio files={3} ambCapcalera={false} />}
         {!carregant && errorCarrega && <p className="text-sm text-destructive">{t('c.error')}</p>}
-        {!carregant && !errorCarrega && totes.length > 0 && (
-          <BarraFiltres
-            id="hist"
-            desplegables={dims.map((d) => ({
-              clau: d.clau, etiquetaKey: d.etiquetaKey,
-              opcions: opcionsDisponibles(totes, dims, d.clau, fl.valors, rang),
-              text: d.clau === 'modalitat' ? (v: string) => t(`od.mod_${v}`) : undefined,
-            }))}
-            valors={fl.valors}
-            onValors={fl.setValors}
-            rang={{ etiquetaKey: 'fl.r_recepcio', desDe: fl.desDe, finsA: fl.finsA, onCanvi: fl.setRang }}
-            mostrant={rebudes.length}
-            total={totes.length}
-          />
-        )}
         {!carregant && !errorCarrega && totes.length === 0 && (
           <p className="text-sm text-muted-foreground">{t('hist.empty')}</p>
         )}
-        {!errorCarrega && rebudes.map((f) => (
-          // Toda la fila abre el detalle, como en Interessos (28-09-2026).
-          <button type="button" key={f.id} onClick={() => f.excedentes && setObert(f)}
-            className="flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <div className="flex min-w-0 items-center gap-3">
-              <FotoOfertaResolta foto={foto(f.excedentes ?? { producto: null })}
-                alt={f.excedentes?.producto ?? ''} className="size-12" />
-              <div className="min-w-0">
-                <div className="font-medium">{f.excedentes?.producto ?? '—'}</div>
-                <div className="text-xs text-muted-foreground">
-                  {quan(f)}
-                  {f.excedentes ? ` · ${textModalitats(modalitatsOferta(f.excedentes), t)}` : ''}
-                </div>
-                {ofertants[f.id]?.contrapart && (
-                  <div className="text-xs text-muted-foreground">
-                    {t('int.ofereix', { nom: ofertants[f.id].contrapart! })}
+        {!carregant && !errorCarrega && totes.length > 0 && (
+          <LlistatAmbFiltres
+            id="hist-pf"
+            clauPanell="receptor-historic"
+            fm={fm}
+            seccions={seccions}
+            textXip={textXip}
+            periodes={[periode]}
+            cerca={{ placeholder: t('hist.cerca') }}
+            n={rebudes.length}
+            total={totes.length}
+          >
+            {rebudes.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t('hist.f_empty', { n: totes.length })}</p>
+            )}
+            <div className="space-y-2">
+              {rebudes.map((f) => (
+                // Toda la fila abre el detalle, como en Interessos (28-09-2026).
+                <button type="button" key={f.id} data-testid="hist-entrega" onClick={() => f.excedentes && setObert(f)}
+                  className="flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <FotoOfertaResolta foto={foto(f.excedentes ?? { producto: null })}
+                      alt={f.excedentes?.producto ?? ''} className="size-12" />
+                    <div className="min-w-0">
+                      <div className="font-medium">{f.excedentes?.producto ?? '—'}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {quan(f)}
+                        {f.excedentes ? ` · ${textModalitats(modalitatsOferta(f.excedentes), t)}` : ''}
+                      </div>
+                      {ofertants[f.id]?.contrapart && (
+                        <div className="text-xs text-muted-foreground">
+                          {t('int.ofereix', { nom: ofertants[f.id].contrapart! })}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {enRevisio(f) && (
+                      <BadgeEstat clase="bg-aviso-fondo text-aviso">{t('op.incidencia_t')}</BadgeEstat>
+                    )}
+                    <span className="tabular-nums">{quants(f)}</span>
+                  </div>
+                </button>
+              ))}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {enRevisio(f) && (
-                <BadgeEstat clase="bg-aviso-fondo text-aviso">{t('op.incidencia_t')}</BadgeEstat>
-              )}
-              <span className="tabular-nums">{quants(f)}</span>
-            </div>
-          </button>
-        ))}
+          </LlistatAmbFiltres>
+        )}
       </CardContent>
 
       <Dialog open={obert != null} onOpenChange={(v) => !v && setObert(null)}>

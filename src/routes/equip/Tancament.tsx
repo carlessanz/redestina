@@ -12,6 +12,9 @@
 //
 // 19-11-2026: la lista se filtra con el buscador común (`useCerca` + `filtraCerca`) por
 // ejercicio, modo, estado o notas.
+// 01-12-2026: flechas en la cabecera (orden en la URL, `?ordre=col.dir`). Al entrar, el de siempre:
+// el ejercicio más reciente primero (y, dentro de él, el último abierto: el orden es estable).
+// Por debajo de `xl`, el desplegable «Ordena».
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -24,6 +27,10 @@ import { useConfirma } from '../../components/DialegConfirma'
 import { useAppContext } from '../../hooks/useAppContext'
 import { useCerca } from '../../hooks/useCerca'
 import { filtraCerca } from '../../lib/cerca'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import BotoIcona from '../../components/BotoIcona'
 import { FilaClicable } from '../../components/FilaClicable'
 import {
@@ -53,6 +60,9 @@ interface Totals {
   valor: number
   certificats: number
 }
+
+/** El de siempre (el de la consulta): ejercicio descendente. */
+const ORDRE_DEFECTE: Ordre = { col: 'exercici', dir: 'desc' }
 
 /**
  * El badge del modo.
@@ -92,10 +102,22 @@ export default function Tancament() {
   const [error, setError] = useState<string | null>(null)
 
   const { cerca, setCerca, q } = useCerca()
+  // Modo y estado se ordenan por lo que se lee; las cifras, por los totales de `cierres_donante`.
+  const cols = useMemo((): ColOrdre<Fila>[] => [
+    { col: 'exercici', tipus: 'nombre', valor: (f) => f.ejercicio },
+    { col: 'mode', tipus: 'text', valor: (f) => t(f.modo === 'real' ? 'tan.mode_real' : 'tan.mode_test') },
+    { col: 'estat', tipus: 'text', valor: (f) => t(`tan.st_${f.estado}`) },
+    { col: 'donants', tipus: 'nombre', valor: (f) => totals[f.id]?.donants ?? 0 },
+    { col: 'kg', tipus: 'nombre', valor: (f) => totals[f.id]?.kg ?? 0 },
+    { col: 'valor', tipus: 'nombre', valor: (f) => totals[f.id]?.valor ?? 0 },
+    { col: 'certificats', tipus: 'nombre', valor: (f) => totals[f.id]?.certificats ?? 0 },
+    { col: 'obert', tipus: 'data', valor: (f) => f.abierto_at },
+  ], [t, totals])
+  const ord = useOrdreTaula({ cols, perDefecte: ORDRE_DEFECTE, url: 'ordre' })
   // Modo y estado como se leen, para que «prova» o «tancat» encuentren sus filas.
-  const visibles = useMemo(() => filtraCerca(files, q, (f) => [
+  const visibles = useMemo(() => ordenaFiles(filtraCerca(files, q, (f) => [
     String(f.ejercicio), t(f.modo === 'real' ? 'tan.mode_real' : 'tan.mode_test'), t(`tan.st_${f.estado}`), f.notas,
-  ]), [files, q, t])
+  ]), cols, ord.ordre), [files, q, t, cols, ord.ordre])
 
   const anyActual = new Date().getFullYear()
   const [exercici, setExercici] = useState(String(anyActual))
@@ -193,8 +215,22 @@ export default function Tancament() {
           )}
 
           {files.length > 0 && (
-            <Input id="tan-cerca" type="search" placeholder={t('tan.search')} aria-label={t('c.search')}
-              value={cerca} onChange={(e) => setCerca(e.target.value)} />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Input id="tan-cerca" type="search" placeholder={t('tan.search')} aria-label={t('c.search')}
+                className="min-w-0 flex-1 basis-64" value={cerca} onChange={(e) => setCerca(e.target.value)} />
+              {/* Por debajo de `xl` alguna columna no se ve, y su flecha tampoco: el desplegable. */}
+              <SelectorOrdre id="tan-ordre" className="w-full sm:w-72 xl:hidden" ordre={ord.ordre} onCanvi={ord.posa}
+                perDefecte={ORDRE_DEFECTE} cols={[
+                  { col: 'exercici', etiqueta: t('tan.c_year') },
+                  { col: 'mode', etiqueta: t('tan.c_mode') },
+                  { col: 'estat', etiqueta: t('tan.c_status') },
+                  { col: 'donants', etiqueta: t('tan.c_donors') },
+                  { col: 'kg', etiqueta: t('tan.c_kg') },
+                  { col: 'valor', etiqueta: t('tan.c_value') },
+                  { col: 'certificats', etiqueta: t('tan.c_certs') },
+                  { col: 'obert', etiqueta: t('tan.c_opened') },
+                ]} />
+            </div>
           )}
           {files.length > 0 && visibles.length === 0 && (
             <p className="text-sm text-muted-foreground">{t('od.no_match_ent')}</p>
@@ -207,14 +243,26 @@ export default function Tancament() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('tan.c_year')}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t('tan.c_mode')}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t('tan.c_status')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('tan.c_donors')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('tan.c_kg')}</TableHead>
-                  <TableHead>{t('tan.c_value')}</TableHead>
-                  <TableHead className="hidden xl:table-cell">{t('tan.c_certs')}</TableHead>
-                  <TableHead className="hidden xl:table-cell">{t('tan.c_opened')}</TableHead>
+                  <CapOrdenable col="exercici" ordre={ord.ordre} onAlterna={ord.alterna}>{t('tan.c_year')}</CapOrdenable>
+                  <CapOrdenable col="mode" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden md:table-cell">
+                    {t('tan.c_mode')}
+                  </CapOrdenable>
+                  <CapOrdenable col="estat" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden md:table-cell">
+                    {t('tan.c_status')}
+                  </CapOrdenable>
+                  <CapOrdenable col="donants" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden lg:table-cell">
+                    {t('tan.c_donors')}
+                  </CapOrdenable>
+                  <CapOrdenable col="kg" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden lg:table-cell">
+                    {t('tan.c_kg')}
+                  </CapOrdenable>
+                  <CapOrdenable col="valor" ordre={ord.ordre} onAlterna={ord.alterna}>{t('tan.c_value')}</CapOrdenable>
+                  <CapOrdenable col="certificats" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden xl:table-cell">
+                    {t('tan.c_certs')}
+                  </CapOrdenable>
+                  <CapOrdenable col="obert" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden xl:table-cell">
+                    {t('tan.c_opened')}
+                  </CapOrdenable>
                   <TableHead>{t('doc.c_actions')}</TableHead>
                 </TableRow>
               </TableHeader>

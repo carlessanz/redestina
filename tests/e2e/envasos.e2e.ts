@@ -8,14 +8,24 @@
 //   3. En «Entrades i sortides › Envasos pendents de retorn», la entrega sale `pendent`; «Registrar
 //      retorn» de 2 → `parcial`; el resto (3) → `retornat`; anular el primer movimiento → `parcial`
 //      (tachado, con su motivo). La ficha de la operación dice los envases en solo lectura.
+//   4. (Filtros unificados, 01-12-2026) Tres entregas propias: el panel nace plegado con «per
+//      retornar» como chips; buscador, una faceta de producto (chip y recuento), las flechas de
+//      «Pendents» en los dos sentidos, el Excel y el PDF con exactamente lo filtrado y en ese orden,
+//      y el enlace directo `?envasos=<id>&accio=retorn`. Al final, las tres dejan de tener retorno.
 //
 // Solo contra el CLON LOCAL y en escritorio: emite numeración legal (ENT/REC); la oferta queda
 // marcada «[E2E]», como en `dates-passades.e2e.ts`.
 //
 //   E2E_CLON=1 E2E_ESCRIU=1 npx playwright test tests/e2e/envasos.e2e.ts --project escriptori
 
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { asseguraConveniVigent, entidadDe, entra, motiuSaltClon, productorDe, sql, sqlCom } from './ajuda'
+import readXlsxFile from 'read-excel-file/node'
+import {
+  asseguraConveniVigent, entidadDe, entra, marcaFiltre, motiuSaltClon, productorDe, sql, sqlCom, xipsActius,
+} from './ajuda'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -150,4 +160,105 @@ test('envasos amb retorn: recollida assistida, retorn parcial, total i anul·lac
   await expect(fitxa).toBeVisible({ timeout: 30_000 })
   await expect(fitxa.getByTestId('op-envasos')).toContainText('5')
   await expect(fitxa.getByTestId('op-envasos')).toContainText('3')
+})
+
+test('envasos: panell de filtres, xips, recompte, ordre i exportació de lo filtrat', async ({ page }) => {
+  const prod = productorDe(OFERTANT)
+  const ent = entidadDe(RECEPTOR)
+  // El buscador encuentra las tres por la referencia de la oferta (el producto es del catálogo:
+  // los albaranes lo exigen).
+  const tag = `ENVF-${marca}`
+  // Tres entregas con retorno: A (3 envasos), B (8) y C (5), pendientes (asignadas hace dos horas).
+  const caixes: Record<string, number> = { A: 3, B: 8, C: 5 }
+  const producte: Record<string, string> = { A: 'Pastanaga', B: 'Ceba', C: 'Enciam' }
+  const canals: Record<string, string> = {}
+  for (const [lletra, n] of Object.entries(caixes)) {
+    const oferta = sql(`insert into excedentes (id_excedente, productor_id, producto, kg_total, estado, origen, modalitat, modalitats,
+        coste_kg, disponible_desde, disponible_hasta, retorn_envasos, observacions, texto_oferta)
+      values ('E-E2E-${tag}-${lletra}', '${prod}', '${producte[lletra]}', 60, 'publicada', 'asistido', 'donacio', '{donacio}',
+        0.5, current_date - 1, current_date + 5, 'Sí', '[E2E] filtres envasos ${marca}', '[E2E] Carbassa')
+      returning id`).split('\n')[0]
+    canals[lletra] = sqlCom('super_admin', `select (assignar_directe('${oferta}', '${ent}', 60, 'donacio',
+        now() - interval '2 hours', ${n}, null, false, 'Prova E2E filtres envasos')).id`)
+    expect(canals[lletra]).toMatch(/^[0-9a-f-]{36}$/)
+  }
+
+  try {
+    await entra(page, 'super_admin')
+    await page.goto('/equip/entrades-sortides?pestanya=envasos')
+    await expect(page.getByTestId('env-pestanya')).toBeVisible({ timeout: 30_000 })
+    // El panel nace plegado; el filtro de por defecto («per retornar») se ve como dos chips.
+    await expect(page.getByTestId('pf-panell')).toBeHidden()
+    await expect(page.getByTestId('pf-xip')).toHaveCount(2, { timeout: 30_000 })
+
+    // El buscador, siempre a la vista.
+    await page.getByTestId('env-cerca').fill(tag)
+    const files = page.getByTestId('env-fila')
+    await expect(files).toHaveCount(3, { timeout: 30_000 })
+    await expect(page.getByTestId('pf-xip')).toHaveCount(3)
+    await expect(page.getByTestId('pf-recompte')).toHaveText(/(Mostrant|Mostrando) 3 de \d+/, { timeout: 30_000 })
+
+    // Una faceta: los productos A y C (chips y recuento).
+    await marcaFiltre(page, 'producte', producte.A)
+    await expect(files).toHaveCount(1, { timeout: 30_000 })
+    await marcaFiltre(page, 'producte', producte.C)
+    await expect(files).toHaveCount(2, { timeout: 30_000 })
+    await expect(page.getByTestId('pf-recompte')).toHaveText(/(Mostrant|Mostrando) 2 de \d+/)
+    const xips = await xipsActius(page)
+    expect(xips).toHaveLength(5)
+    expect(xips.filter((x) => x.includes(producte.A) || x.includes(producte.C))).toHaveLength(2)
+    expect(new URL(page.url()).searchParams.getAll('fe_producte')).toHaveLength(2)
+
+    // Las flechas de «Pendents», en los dos sentidos (orden en el servidor, en la URL). Se espera
+    // a cada `aria-sort` antes del siguiente clic: el orden viaja por la URL y se pinta después.
+    const fletxa = page.getByTestId('ordre-pendents')
+    const th = fletxa.locator('xpath=ancestor::th')
+    await expect(th).toHaveAttribute('aria-sort', 'none')
+    await fletxa.click()
+    // Primer clic en una cifra: de más a menos.
+    await expect(th).toHaveAttribute('aria-sort', 'descending')
+    await expect(files.first()).toHaveAttribute('data-canalitzacio', canals.C, { timeout: 30_000 })
+    await expect(files.last()).toHaveAttribute('data-canalitzacio', canals.A)
+    await fletxa.click()
+    await expect(th).toHaveAttribute('aria-sort', 'ascending')
+    await expect(files.first()).toHaveAttribute('data-canalitzacio', canals.A, { timeout: 30_000 })
+    await expect(files.last()).toHaveAttribute('data-canalitzacio', canals.C)
+    await expect.poll(() => new URL(page.url()).searchParams.get('fe_ordre')).toBe('pendents.asc')
+
+    // Exportar: el aviso dice cuántas filas saldrán; el Excel lleva exactamente esas, en ese orden.
+    await expect(page.getByTestId('exp-avis')).toHaveText(/ 2 (files|filas) /)
+    const [excel] = await Promise.all([page.waitForEvent('download'), page.getByTestId('exp-excel').click()])
+    expect(excel.suggestedFilename()).toMatch(/^envasos-pendents-\d{4}-\d{2}-\d{2}\.xlsx$/)
+    const cami = join(mkdtempSync(join(tmpdir(), 'envasos-')), excel.suggestedFilename())
+    await excel.saveAs(cami)
+    const fulles = await readXlsxFile(cami)
+    const dades = fulles[0].data
+    const cap = dades[0].map(String)
+    const cos = dades.slice(1).filter((r) => r.some((c) => c !== null))
+    expect(cos).toHaveLength(2)
+    const iProd = cap.findIndex((c) => /^(Producte|Producto)$/.test(c))
+    expect(cos.map((r) => String(r[iProd]))).toEqual([producte.A, producte.C])
+    expect(cap).toEqual(expect.arrayContaining([expect.stringMatching(/^Observacions|^Observaciones/)]))
+    // La hoja «Filtres» dice qué se ha filtrado y en qué orden.
+    const filtres = fulles[1].data.map((r) => r.map((c) => String(c ?? '')).join(' | ')).join('\n')
+    expect(filtres).toContain(producte.A)
+    expect(filtres).toContain(tag)
+    expect(filtres).toMatch(/Pendents \(ascendent\)|Pendientes \(ascendente\)/)
+
+    const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByTestId('exp-pdf').click()])
+    expect(pdf.suggestedFilename()).toMatch(/^envasos-pendents-\d{4}-\d{2}-\d{2}\.pdf$/)
+
+    // Al volver a entrar se conserva (URL y lo guardado).
+    await page.reload()
+    await expect(files).toHaveCount(2, { timeout: 30_000 })
+    await expect(th).toHaveAttribute('aria-sort', 'ascending')
+    await expect(files.first()).toHaveAttribute('data-canalitzacio', canals.A, { timeout: 30_000 })
+
+    // El enlace directo a «Registrar retorn» de una entrega sigue funcionando.
+    await page.goto(`/equip/entrades-sortides?pestanya=envasos&envasos=${canals.B}&accio=retorn`)
+    await expect(page.getByTestId('env-dialeg').getByTestId('env-form-retorn')).toBeVisible({ timeout: 30_000 })
+  } finally {
+    // Que no se queden en «per retornar» para las pruebas siguientes.
+    sql(`update excedentes set retorn_envasos = 'No' where id_excedente like 'E-E2E-${tag}-%'`)
+  }
 })

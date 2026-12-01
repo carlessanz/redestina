@@ -1,7 +1,7 @@
 // El catálogo de municipios ya leído para los filtros de los listados: comarca → provincias y
 // código INE → nombre legible. Se carga una vez por sesión (`carregaMunicipis`); hasta que
 // llega, los mapas van vacíos y los filtros de Provincia y Municipi simplemente no aparecen
-// (sin opciones, `BarraFiltres` no pinta el desplegable).
+// (sin opciones, el panel de filtros oculta la sección).
 
 import { useEffect, useMemo, useState } from 'react'
 import { carregaMunicipis, nomLlegible, type Municipi } from '../lib/municipis'

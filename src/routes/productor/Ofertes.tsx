@@ -15,17 +15,20 @@ import { supabase } from '../../lib/supabase'
 import { cn } from '../../lib/utils'
 import ImpacteBloc from '../../components/ImpacteBloc'
 import { useT } from '../../lib/i18n'
-import { dataCurta, nombre } from '../../lib/format'
+import { avuiMadrid, dataCurta, nombre } from '../../lib/format'
 import { useOrganitzacio } from '../../hooks/useAppContext'
 import { carregaProgresOfertes, perOferta } from '../../lib/progresOfertes'
 import { carregaContraparts, marcaLlegits } from '../../lib/avisos'
 import type { Contrapart } from '../../lib/avisos'
 import LiniesSortida from '../../components/LiniesSortida'
-import BarraFiltres from '../../components/BarraFiltres'
-import { useFiltresLlistat } from '../../hooks/useFiltresLlistat'
-import { modalitatsOferta } from '../../lib/modalitats'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { MODALITATS_IDS, modalitatsOferta } from '../../lib/modalitats'
 import { useTerritori } from '../../hooks/useTerritori'
-import { filtraLlistat, opcionsDisponibles, ordenaPerDisponibilitat, type Dimensio } from '../../lib/filtres'
+import { ordenaPerDisponibilitat } from '../../lib/filtres'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
 import { carregaPendents } from '../../lib/pendents'
 import { carregaDestins } from '../../lib/ofertes'
 import { carregaRecollidesPerValidar } from '../../lib/operacio'
@@ -33,7 +36,7 @@ import { recDeLOferta } from '../../lib/albaransRecollida'
 import { perLots } from '../../lib/lots'
 import type { ProgresOferta } from '../../lib/progresOfertes'
 import {
-  estatSimpleOferta, llegendaSimpleOferta, ofertaEnCurs, puntOferta,
+  ESTATS_SIMPLES_OFERTA, estatSimpleOferta, llegendaSimpleOferta, ofertaEnCurs, puntOferta,
 } from '../../lib/procesOferta'
 import type { PuntProces } from '../../lib/procesOferta'
 import LlegendaEstats from '../../components/proces/LlegendaEstats'
@@ -47,6 +50,34 @@ import type { EstadoAlbaran, Excedente } from '../../types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+
+// ---------------------------------------------------------------------------
+// Los filtros de «Les meves ofertes» (filtros unificados, 01-12-2026): el panel lateral común,
+// plegado de entrada, con selección múltiple y contadores (`facetesClient`, sobre las ofertas ya
+// cargadas). Las mismas dimensiones que la barra de antes y el rango «Data d’alta», con periodos
+// rápidos. Se recuerdan por productor con la clave de siempre (`productor-ofertes:<productor>`;
+// lo guardado por la barra vieja se lee y se traduce). Sin URL: `?tab=` es lo único que vive ahí.
+// ---------------------------------------------------------------------------
+
+const DEF_OFERTES_PRODUCTOR: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_SIMPLES_OFERTA },
+    { clau: 'municipi', tipus: 'oberta' },
+    { clau: 'producte', tipus: 'oberta' },
+    { clau: 'modalitat', tipus: 'tancada', valors: MODALITATS_IDS, ambNull: true },
+  ],
+}
+
+/** La etiqueta de cada dimensión (literales: los ve `tests/cobertura.test.ts`). */
+const ETIQUETA_OFERTES_PRODUCTOR: Record<string, string> = {
+  estat: 'fl.d_estat',
+  municipi: 'fl.d_municipi',
+  producte: 'fl.d_producte',
+  modalitat: 'fl.d_modalitat',
+}
+
+/** Las secciones que se abren desplegadas. */
+const OBERTES_OFERTES_PRODUCTOR = ['estat'] as const
 
 /**
  * Lo que cuenta el estado de una oferta, además del propio excedente: su albarán de
@@ -629,19 +660,32 @@ export function ProductorOfertes() {
   // las cerradas, la más reciente arriba.
   // El municipio (16-11-2026) es el de sus propias ofertas: sirve a quien recoge en varios
   // lugares. La modalidad mira todas las de la oferta, no solo la primera.
-  const f = useFiltresLlistat(productorId ? `productor-ofertes:${productorId}` : null)
+  const fm = useFiltresMultiples(productorId ? `productor-ofertes:${productorId}` : null, DEF_OFERTES_PRODUCTOR)
   const territori = useTerritori()
-  const dims: Dimensio<Excedente>[] = [
-    { clau: 'estat', etiquetaKey: 'fl.d_estat', valor: (o) => estatSimpleOferta(puntDe(o)).estat },
-    { clau: 'municipi', etiquetaKey: 'fl.d_municipi', valor: (o) => territori.nomMunicipi(o.municipi_ine) },
-    { clau: 'producte', etiquetaKey: 'fl.d_producte', valor: (o) => o.producto },
-    { clau: 'modalitat', etiquetaKey: 'fl.d_modalitat', valor: (o) => modalitatsOferta(o) },
-  ]
-  const rang = { data: (o: Excedente) => o.created_at, desDe: f.desDe, finsA: f.finsA }
-  const filtrades = ordenaPerDisponibilitat(
-    filtraLlistat(ofertes, dims, f.valors, rang),
-    (o) => ofertaEnCurs(estatSimpleOferta(puntDe(o)).estat))
-  const textEstat = (v: string) => t(`est.o_${v}`)
+  const dc: DefClient<Excedente> = {
+    dims: [
+      { clau: 'estat', valor: (o) => estatSimpleOferta(puntDe(o)).estat },
+      { clau: 'municipi', valor: (o) => territori.nomMunicipi(o.municipi_ine) },
+      { clau: 'producte', valor: (o) => o.producto },
+      { clau: 'modalitat', valor: (o) => modalitatsOferta(o) },
+    ],
+    rangs: [{ clau: 'periode', data: (o) => o.created_at }],
+    cerca: (o) => [o.producto, o.variedad, territori.nomMunicipi(o.municipi_ine)],
+  }
+  const { files: trobades, facetes } = calculaFacetes(ofertes, dc, DEF_OFERTES_PRODUCTOR, fm.filtres)
+  const filtrades = ordenaPerDisponibilitat(trobades, (o) => ofertaEnCurs(estatSimpleOferta(puntDe(o)).estat))
+  const textValor = (dim: string, v: string | null): string => {
+    if (v === null) return t('pf.sense_valor')
+    if (dim === 'estat') return t(`est.o_${v}`)
+    if (dim === 'modalitat') return t(`od.mod_${v}`)
+    return v
+  }
+  const etiquetaDim = (dim: string) => t(ETIQUETA_OFERTES_PRODUCTOR[dim] ?? dim)
+  const seccions = seccionsDe(DEF_OFERTES_PRODUCTOR, facetes, fm.filtres,
+    { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES_OFERTES_PRODUCTOR })
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('fl.r_alta'), t }))
+  const periode = periodeDe(DEF_OFERTES_PRODUCTOR, fm, 'periode', { t, etiqueta: t('fl.r_alta'), rapids: true, avui: avuiMadrid() })
 
   return (
     <Card>
@@ -678,25 +722,29 @@ export function ProductorOfertes() {
               {esborranys.map((o) => <FilaEsborrany key={o.id} o={o} foto={foto(o)} />)}
             </TabsContent>
             <TabsContent value="ofertes" className="space-y-2">
-        {ofertes.length > 0 && (
-          <BarraFiltres
-            id="po"
-            desplegables={dims.map((d) => ({
-              clau: d.clau, etiquetaKey: d.etiquetaKey,
-              opcions: opcionsDisponibles(ofertes, dims, d.clau, f.valors, rang),
-              text: d.clau === 'estat' ? textEstat : d.clau === 'modalitat' ? (v: string) => t(`od.mod_${v}`) : undefined,
-            }))}
-            valors={f.valors}
-            onValors={f.setValors}
-            rang={{ etiquetaKey: 'fl.r_alta', desDe: f.desDe, finsA: f.finsA, onCanvi: f.setRang }}
-            mostrant={filtrades.length}
-            total={ofertes.length}
-          />
-        )}
-        {filtrades.map((o) => (
-          <FilaOferta key={o.id} o={o} canalitzats={kg[o.id] ?? 0} punt={puntDe(o)} sortides={sortides[o.id]} ambCodi
-            foto={foto(o)} midaGrup={midaGrupDeFila(o, mides)} />
-        ))}
+              {ofertes.length > 0 && (
+                <LlistatAmbFiltres
+                  id="po-pf"
+                  clauPanell="productor-ofertes"
+                  fm={fm}
+                  seccions={seccions}
+                  textXip={textXip}
+                  periodes={[periode]}
+                  cerca={{ placeholder: t('po.cerca') }}
+                  n={filtrades.length}
+                  total={ofertes.length}
+                >
+                  {filtrades.length === 0 && (
+                    <p className="text-sm text-muted-foreground">{t('po.f_empty', { n: ofertes.length })}</p>
+                  )}
+                  <div className="space-y-2">
+                    {filtrades.map((o) => (
+                      <FilaOferta key={o.id} o={o} canalitzats={kg[o.id] ?? 0} punt={puntDe(o)} sortides={sortides[o.id]} ambCodi
+                        foto={foto(o)} midaGrup={midaGrupDeFila(o, mides)} />
+                    ))}
+                  </div>
+                </LlistatAmbFiltres>
+              )}
             </TabsContent>
           </Tabs>
         )}

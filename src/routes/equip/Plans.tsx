@@ -2,6 +2,8 @@
 // La lista y, para quien puede aprobar, abrir uno nuevo para una entidad productora.
 // 19-11-2026: la productora se elige con un buscador (`SelectorEntitat`) y la lista se filtra
 // con el buscador común de los listados (`useCerca` + `filtraCerca`).
+// 01-12-2026: flechas en la cabecera (orden en la URL, `?ordre=col.dir`); al entrar, el de
+// siempre: el último actualizado primero. Por debajo de `lg`, el desplegable «Ordena».
 
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -19,6 +21,10 @@ import SelectorEntitat from '../../components/SelectorEntitat'
 import { opcioFitxa, type OpcioSelector } from '../../lib/opcionsSelector'
 import { filtraCerca } from '../../lib/cerca'
 import { useCerca } from '../../hooks/useCerca'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import { llistaExpedients, obrirExpedient, type Expedient } from '../../lib/expedientApi'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -26,6 +32,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+
+/** El de siempre (el de `llistaExpedients`): el último actualizado primero. */
+const ORDRE_DEFECTE: Ordre = { col: 'actualitzat', dir: 'desc' }
 
 export default function Plans() {
   const { t } = useT()
@@ -67,10 +76,19 @@ export default function Plans() {
   }, [files, productors])
 
   // Lo que se lista: por organización, número, estado o nivel (los dos últimos, como se leen).
-  const visibles = useMemo(() => filtraCerca(files, q, (f) => [
+  // Nivel y estado se ordenan por lo que se lee (traducido), como se buscan.
+  const cols = useMemo((): ColOrdre<Expedient>[] => [
+    { col: 'organitzacio', tipus: 'text', valor: (f) => f.productores?.empresa || f.productores?.name },
+    { col: 'nivell', tipus: 'text', valor: (f) => t(f.nivell === 'personalitzat' ? 'exp.nivell_personalitzat' : 'exp.nivell_basic') },
+    { col: 'estat', tipus: 'text', valor: (f) => t(`exp.estat_${f.estat}`) },
+    { col: 'numero', tipus: 'text', valor: (f) => f.numero_completo },
+    { col: 'actualitzat', tipus: 'data', valor: (f) => f.updated_at },
+  ], [t])
+  const ord = useOrdreTaula({ cols, perDefecte: ORDRE_DEFECTE, url: 'ordre' })
+  const visibles = useMemo(() => ordenaFiles(filtraCerca(files, q, (f) => [
     f.productores?.empresa, f.productores?.name, f.numero_completo,
     t(`exp.estat_${f.estat}`), t(f.nivell === 'personalitzat' ? 'exp.nivell_personalitzat' : 'exp.nivell_basic'),
-  ]), [files, q, t])
+  ]), cols, ord.ordre), [files, q, t, cols, ord.ordre])
 
   async function obre() {
     if (!tria) return
@@ -109,8 +127,19 @@ export default function Plans() {
           )}
 
           {files.length > 0 && (
-            <Input id="plans-cerca" type="search" placeholder={t('exp.search')} aria-label={t('c.search')}
-              value={cerca} onChange={(e) => setCerca(e.target.value)} />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Input id="plans-cerca" type="search" placeholder={t('exp.search')} aria-label={t('c.search')}
+                className="min-w-0 flex-1 basis-64" value={cerca} onChange={(e) => setCerca(e.target.value)} />
+              {/* Por debajo de `lg` alguna columna no se ve, y su flecha tampoco: el desplegable. */}
+              <SelectorOrdre id="plans-ordre" className="w-full sm:w-72 lg:hidden" ordre={ord.ordre} onCanvi={ord.posa}
+                perDefecte={ORDRE_DEFECTE} cols={[
+                  { col: 'organitzacio', etiqueta: t('exp.f_organitzacio') },
+                  { col: 'nivell', etiqueta: t('exp.f_nivell') },
+                  { col: 'estat', etiqueta: t('exp.f_estat_exp') },
+                  { col: 'numero', etiqueta: t('exp.f_numero') },
+                  { col: 'actualitzat', etiqueta: t('diagl.c_updated') },
+                ]} />
+            </div>
           )}
 
           {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
@@ -125,11 +154,17 @@ export default function Plans() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('exp.f_organitzacio')}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t('exp.f_nivell')}</TableHead>
-                  <TableHead>{t('exp.f_estat_exp')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('exp.f_numero')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('diagl.c_updated')}</TableHead>
+                  <CapOrdenable col="organitzacio" ordre={ord.ordre} onAlterna={ord.alterna}>{t('exp.f_organitzacio')}</CapOrdenable>
+                  <CapOrdenable col="nivell" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden md:table-cell">
+                    {t('exp.f_nivell')}
+                  </CapOrdenable>
+                  <CapOrdenable col="estat" ordre={ord.ordre} onAlterna={ord.alterna}>{t('exp.f_estat_exp')}</CapOrdenable>
+                  <CapOrdenable col="numero" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden lg:table-cell">
+                    {t('exp.f_numero')}
+                  </CapOrdenable>
+                  <CapOrdenable col="actualitzat" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden lg:table-cell">
+                    {t('diagl.c_updated')}
+                  </CapOrdenable>
                   <TableHead className="w-15">
                     <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
                   </TableHead>

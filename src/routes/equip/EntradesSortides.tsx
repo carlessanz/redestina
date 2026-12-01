@@ -2,11 +2,14 @@
 // las SALIDAS de producto, la hoja «Aprofitat» del Excel ARA con el que trabaja hoy el equipo.
 //
 //   · «Sortides»: una fila por salida de un ofertante a un receptor (una canalización), sin
-//     agrupar, paginada en el servidor de 25 en 25, con el orden elegible (`?ordre=`). Clicar la
-//     fila abre la ficha de la operación (`?canalitzacio=<id>`, para poder compartirla).
+//     agrupar, paginada en el servidor de 25 en 25, ordenada por la columna que se pulse
+//     (`?ordre=col.dir`). Clicar la fila abre la ficha de la operación (`?canalitzacio=<id>`,
+//     para poder compartirla).
 //   · «Resum»: los indicadores agrupados (`?per=`).
-//   · «Exporta a Excel»: SOLO lo filtrado y TODAS las columnas, con las hojas Sortides, Resum (la
-//     agrupación elegida), Espigolades y Envasos (del periodo) y Filtres.
+//   · Exportar: el Excel lleva SOLO lo filtrado y TODAS las columnas, en el orden de la tabla, con
+//     las hojas Sortides, Resum (la agrupación elegida), Espigolades y Envasos (del periodo) y
+//     Filtres; el PDF, las filas filtradas en el mismo orden con las columnas elegidas en
+//     «Columnes» y los filtros en la cabecera.
 //
 // FASE 5 DEL FEEDBACK DANI & SEBAS (4.3-4.4, 30-11-2026): la pestaña pasa a ser ANALIZABLE, para
 // sustituir las tablas dinámicas del ARA. Las RPC nuevas (`sortides_llistat`, `sortides_resum`,
@@ -22,26 +25,38 @@
 // Las pestañas «Envasos» (`?pestanya=envasos`) y «Espigolades» (`?pestanya=espigolades`) llevan sus
 // propios filtros, totales, tabla y ficha, y no se tocan aquí.
 //
-// Patrones de siempre: la página va atada a la clave de los filtros (cambiar un filtro vuelve a la
-// 1 sin un efecto que la resetee) y cada petición lleva su número para que una respuesta lenta no
-// pise a una nueva.
+// FILTROS UNIFICADOS (01-12-2026): la pestaña es el primer consumidor del sistema genérico. El
+// cableado del panel (buscador siempre a la vista, «Filtres (n)», chips, recuento y panel lateral,
+// que nace PLEGADO) es `components/filtres/LlistatAmbFiltres`; la página, las facetas con espera y
+// las etiquetas vistas, `hooks/useLlistatServidor`; las secciones, `lib/seccionsFiltres`. Aquí solo
+// queda lo propio: la definición (`DEF_SORTIDES`), los textos y las tablas.
+//
+// ORDEN Y EXPORTACIÓN (01-12-2026): flechas en todas las cabeceras (`CapOrdenable`; orden en el
+// servidor, `useOrdreTaula` con `?ordre=`, y los enlaces viejos `?ordre=kg_desc`… siguen valiendo);
+// por debajo de `md`, además, el desplegable «Ordena» (`SelectorOrdre`). Cambiar el orden vuelve a
+// la página 1 (va en la clave de `useLlistatServidor`). Exportar es `BotonsExporta`, con el aviso
+// «S'exportaran N files amb els filtres actuals» a la vista. El «N resultats» del panel no se pinta:
+// repetiría la primera cifra de la franja.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { ChevronLeft, ChevronRight, FileDown } from 'lucide-react'
-import { toast } from 'sonner'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useT } from '../../lib/i18n'
 import { avuiLocal, kg, nombre, preu } from '../../lib/format'
 import { descarregarBlob } from '../../lib/tancament'
+import { aParamServidor } from '../../lib/ordreTaula'
+import { carregaTot, nomFitxer, textosExport } from '../../lib/exportLlistat'
+import { MAX_FILES_PDF, blobPdfLlistat } from '../../lib/pdfLlistat'
 import { nombrePagines, textPagina } from '../../lib/llistatOfertes'
-import { llegeixPestanyaSortides, textDia, type PestanyaSortides } from '../../lib/sortides'
+import { llegeixPestanyaSortides, type PestanyaSortides } from '../../lib/sortides'
+import { DEF_SORTIDES, DIMENSIONS_SORTIDES, rangInvertitFiltres } from '../../lib/filtresMultiples'
+import type { XipDef } from '../../lib/filtresDef'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
 import {
-  DIMENSIONS_SORTIDES, PRESETS_PERIODE, clauPreset, estaSeleccionat, presetActiu, rangInvertitFiltres, rangPreset,
-  xipsDeFiltres, treuXip, type Xip,
-} from '../../lib/filtresMultiples'
-import {
-  AGRUPACIONS, MIDA_PAGINA, ORDRES, SELECCIO_PER_DEFECTE, blobAnalisi, clauDimensio, clauErrorSortides, clauOrdre, clauPer,
-  columnesVisibles, llegeixOrdre, llegeixPer, nomFitxerAnalisi, ordenaOpcions, puntDe, textOpcio,
+  AGRUPACIONS, COLS_ORDRE_SORTIDES, EQUIVALENCIES_ORDRE_SORTIDES, MIDA_PAGINA, ORDRE_SORTIDES_PER_DEFECTE,
+  PAGINA_EXPORTACIO, SELECCIO_PER_DEFECTE, blobAnalisi, clauDimensio, clauErrorSortides, clauPer, columna,
+  columnesVisibles, defPdfSortides, llegeixPer, nomFitxerAnalisi, puntDe, textOpcio, textOrdreSortides,
+  type ClauColumna,
 } from '../../lib/sortidesAnalisi'
 import {
   carregaEnvasosPeriode, carregaEspigoladesPeriode, carregaFacetesSortides, carregaLlistatSortides,
@@ -49,40 +64,33 @@ import {
 } from '../../lib/sortidesApi'
 import type { SortidesDimensio, SortidesFacetes, SortidesFiltres, SortidesLlistat, SortidesResum } from '../../types'
 import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useLlistatServidor } from '../../hooks/useLlistatServidor'
 import { useColumnesSortides } from '../../hooks/useColumnesSortides'
-import { usePanellFiltres } from '../../hooks/usePanellFiltres'
 import { useAmpleElement } from '../../hooks/useAmpleElement'
 import { usePuntTall } from '../../hooks/usePuntTall'
 import { useDialegPerUrl } from '../../hooks/useDialegPerUrl'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
 import Desplegable from '../../components/Desplegable'
 import CarregantSeccio from '../../components/CarregantSeccio'
-import PanellFiltres, { BotoFiltres, XipsFiltres, type SeccioFacetaDef } from '../../components/filtres/PanellFiltres'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
 import FranjaXifres from '../../components/sortides/FranjaXifres'
 import TaulaSortides from '../../components/sortides/TaulaSortides'
 import TaulaResum from '../../components/sortides/TaulaResum'
 import DialegSortida from '../../components/sortides/DialegSortida'
 import MenuColumnes from '../../components/sortides/MenuColumnes'
+import BotonsExporta from '../../components/exporta/BotonsExporta'
+import { AMPLE_FLETXA_PX } from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import EnvasosPendents from '../../components/envasos/EnvasosPendents'
 import PestanyaEspigolades from '../../components/espigolades/PestanyaEspigolades'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-/** La espera antes de releer las facetas tras un cambio de filtros (varios clics seguidos = una lectura). */
-const ESPERA_FACETES_MS = 250
 /** La clave de lo recordado (la misma que la versión 1, que `useFiltresMultiples` lee si no hay la 2). */
 const CLAU_FILTRES = 'equip-entrades-sortides'
 /** Las secciones que se abren desplegadas. */
 const OBERTES: readonly SortidesDimensio[] = ['modalitat', 'tipus_operacio', 'zona']
-
-type T = (clau: string, params?: Record<string, string | number>) => string
-
-/** «01/01/2026 – 31/12/2026», «des del 01/01/2026» o «fins al 31/12/2026». */
-function textPeriode(desde: string | null, hasta: string | null, t: T): string {
-  if (desde && hasta) return `${textDia(desde)} – ${textDia(hasta)}`
-  if (desde) return t('es2.des_del', { data: textDia(desde) })
-  return t('es2.fins_al', { data: textDia(hasta) })
-}
 
 export default function EntradesSortides() {
   const { t } = useT()
@@ -91,7 +99,11 @@ export default function EntradesSortides() {
   const [params, setParams] = useSearchParams()
   const pestanya = llegeixPestanyaSortides(params.get('pestanya'))
   const per = llegeixPer(params.get('per'))
-  const ordre = llegeixOrdre(params.get('ordre'))
+  // El orden de la tabla, en `?ordre=col.dir` (los seis valores de antes siguen valiendo).
+  const ord = useOrdreTaula({
+    cols: COLS_ORDRE_SORTIDES, perDefecte: ORDRE_SORTIDES_PER_DEFECTE, url: 'ordre', equivalencies: EQUIVALENCIES_ORDRE_SORTIDES,
+  })
+  const pOrdre = aParamServidor(ord.ordre)
   const posaParam = (clau: string, valor: string | null) => {
     setParams((prev) => {
       const n = new URLSearchParams(prev)
@@ -105,7 +117,7 @@ export default function EntradesSortides() {
     const p: PestanyaSortides = llegeixPestanyaSortides(v)
     posaParam('pestanya', p === 'sortides' ? null : p)
   }
-  // Envases y espigolades llevan sus propios filtros, buscador y tabla (y no se exportan aquí).
+  // Envases y espigolades llevan sus propios filtros, buscador, tabla y exportación.
   const pestanyaPropia = pestanya === 'envasos' || pestanya === 'espigolades'
 
   // --- La ficha de una salida, en la URL (`?canalitzacio=`) ----------------------------------
@@ -113,72 +125,36 @@ export default function EntradesSortides() {
   const canalOberta = dialeg.valors.canalitzacio
 
   // --- Filtros ---------------------------------------------------------------------------------
-  const fm = useFiltresMultiples(CLAU_FILTRES, { url: true })
-  const invertit = rangInvertitFiltres(fm.filtres)
+  const fm = useFiltresMultiples(CLAU_FILTRES, DEF_SORTIDES, { url: true })
+  // El estado genérico, ya normalizado con `DEF_SORTIDES`: es un `SortidesFiltres`.
+  const filtres = fm.filtres as SortidesFiltres
+  const invertit = rangInvertitFiltres(filtres)
   const filtrat = fm.actius > 0
   // Sube tras un cambio en la ficha (registrar una recogida): todo se relee.
   const [versio, setVersio] = useState(0)
-  const recarrega = useCallback(() => setVersio((v) => v + 1), [])
 
   const md = usePuntTall('md')
   const lg = usePuntTall('lg')
   const xl = usePuntTall('xl')
-  const panell = usePanellFiltres(CLAU_FILTRES)
 
-  // --- Las facetas (con espera: varios clics seguidos, una sola lectura) ----------------------
-  const [facetes, setFacetes] = useState<SortidesFacetes | null>(null)
-  const [carregantFacetes, setCarregantFacetes] = useState(true)
-  // Las etiquetas vistas (`dim:valor` → nombre), para los chips y la hoja «Filtres» del Excel.
-  const [etiquetes, setEtiquetes] = useState<Record<string, string>>({})
-  useEffect(() => {
-    if (pestanyaPropia || invertit) return
-    let viu = true
-    setCarregantFacetes(true)
-    const h = setTimeout(() => {
-      void carregaFacetesSortides(JSON.parse(fm.clau) as SortidesFiltres).then((r) => {
-        if (!viu) return
-        setCarregantFacetes(false)
-        if (!r.ok) return
-        setFacetes(r.data)
-        setEtiquetes((prev) => {
-          const n = { ...prev }
-          for (const d of DIMENSIONS_SORTIDES) for (const o of r.data[d]) if (o.etiqueta) n[`${d}:${o.valor ?? ''}`] = o.etiqueta
-          return n
-        })
-      })
-    }, ESPERA_FACETES_MS)
-    return () => { viu = false; clearTimeout(h) }
-  }, [fm.clau, invertit, pestanyaPropia, versio])
-
-  // --- «Sortides»: la página, atada a la clave de los filtros y al orden -----------------------
-  const clauPagina = `${fm.clau}|${ordre}`
-  const [paginaFiltres, setPaginaFiltres] = useState({ clau: clauPagina, n: 0 })
-  const pagina = paginaFiltres.clau === clauPagina ? paginaFiltres.n : 0
-  const anaAPagina = (n: number) => setPaginaFiltres({ clau: clauPagina, n })
-  const [dades, setDades] = useState<SortidesLlistat | null>(null)
-  const [carregant, setCarregant] = useState(true)
-  const [errorKey, setErrorKey] = useState<string | null>(null)
-  const peticio = useRef(0)
-
-  useEffect(() => {
-    if (pestanya !== 'sortides') return
-    const meva = ++peticio.current
-    if (invertit) { setErrorKey('sort.err_periode'); setCarregant(false); return }
-    setErrorKey(null)
-    setCarregant(true)
-    void carregaLlistatSortides(JSON.parse(fm.clau) as SortidesFiltres, ordre, MIDA_PAGINA, pagina * MIDA_PAGINA).then((r) => {
-      if (meva !== peticio.current) return
-      if (!r.ok) { setErrorKey(clauErrorSortides(r.missatge)); setDades(null); setCarregant(false); return }
-      // La página se ha quedado más allá del final (algo se ha anulado): a la última.
-      if (r.data.files.length === 0 && pagina > 0 && r.data.total > 0) {
-        setPaginaFiltres({ clau: clauPagina, n: nombrePagines(r.data.total, MIDA_PAGINA) - 1 })
-        return
-      }
-      setErrorKey(null)
-      setDades(r.data)
-      setCarregant(false)
-    })
-  }, [pestanya, fm.clau, ordre, clauPagina, invertit, pagina, versio])
+  // --- «Sortides»: la página (atada a filtros y orden) y las facetas, con espera ----------------
+  const llistat = useLlistatServidor<SortidesLlistat, SortidesFacetes>({
+    // El orden va en la clave: cambiarlo vuelve a la página 1.
+    clau: `${fm.clau}|${pOrdre}`,
+    clauFacetes: fm.clau,
+    mida: MIDA_PAGINA,
+    actiu: pestanya === 'sortides',
+    facetesActives: !pestanyaPropia,
+    errorPrevi: invertit ? 'sort.err_periode' : null,
+    clauError: clauErrorSortides,
+    pagina: (offset, limit) => carregaLlistatSortides(filtres, pOrdre, limit, offset),
+    facetes: () => carregaFacetesSortides(filtres),
+    // Las etiquetas vistas (`dim:valor` → nombre), para los chips y la hoja «Filtres» del Excel.
+    etiquetesDe: (f) => DIMENSIONS_SORTIDES.flatMap((d) => f[d].map((o) => [`${d}:${o.valor ?? ''}`, o.etiqueta ?? ''] as const)),
+  })
+  const { dades, carregant, error: errorKey, pagina, anaAPagina, facetes, carregantFacetes, etiquetes } = llistat
+  const recarregaLlistat = llistat.recarrega
+  const recarrega = useCallback(() => { setVersio((v) => v + 1); recarregaLlistat() }, [recarregaLlistat])
 
   // --- «Resum» -------------------------------------------------------------------------------
   const [resum, setResum] = useState<SortidesResum | null>(null)
@@ -203,69 +179,75 @@ export default function EntradesSortides() {
   // --- Columnas: las elegidas que caben en el ancho de ahora -----------------------------------
   const cols = useColumnesSortides()
   const [refTaula, ampleTaula] = useAmpleElement()
-  const { visibles, amagades } = columnesVisibles(cols.seleccio, ampleTaula, puntDe(md, lg, xl))
+  // Cada cabecera lleva su flecha de ordenar: con ella, la cabecera también cuenta para decidir qué
+  // cabe (la de los kilos de salida, en móvil, es «kg»: la que pinta `TaulaSortides`).
+  const textCapcalera = (c: string) => (c === 'kg_sortida' && !md ? 'kg' : t(columna(c as ClauColumna).etiqueta))
+  const { visibles, amagades } = columnesVisibles(cols.seleccio, ampleTaula, puntDe(md, lg, xl),
+    { text: textCapcalera, ampleFletxa: AMPLE_FLETXA_PX })
   // El aviso bajo las cifras, solo por las columnas que el usuario ha AÑADIDO y no caben: las de
   // siempre que no caben en un móvil no son ninguna sorpresa (el menú «Columnes» lo dice igualmente).
   const amagadesTriades = amagades.filter((c) => !SELECCIO_PER_DEFECTE.includes(c))
 
   // --- Textos de los filtros activos (chips y hoja «Filtres») ---------------------------------
-  const textValor = useCallback((dim: SortidesDimensio, valor: string | null) =>
-    textOpcio(dim, { valor, etiqueta: etiquetes[`${dim}:${valor ?? ''}`] ?? null }, t), [etiquetes, t])
-  const xips = xipsDeFiltres(fm.filtres)
-  const textXip = (x: Xip): [string, string] => {
-    if (x.tipus === 'periode') return [t('sort.r_data'), textPeriode(x.desde, x.hasta, t)]
-    if (x.tipus === 'cerca') return [t('es2.cerca'), `«${x.text}»`]
-    return [t(clauDimensio(x.dim)), textValor(x.dim, x.valor)]
-  }
+  const textValor = useCallback((dim: string, valor: string | null, etiqueta?: string | null) =>
+    textOpcio(dim as SortidesDimensio, { valor, etiqueta: etiqueta || etiquetes[`${dim}:${valor ?? ''}`] || null }, t), [etiquetes, t])
+  const etiquetaDim = useCallback((dim: string) => t(clauDimensio(dim as SortidesDimensio)), [t])
+  const xips = fm.xips
+  const parts = (x: XipDef): [string, string] =>
+    partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('sort.r_data'), t })
 
   // --- Las secciones del panel ---------------------------------------------------------------
-  const seccions: SeccioFacetaDef[] = useMemo(() => {
-    if (!facetes) return []
-    return DIMENSIONS_SORTIDES.map((dim) => {
-      const opcions = facetes[dim].map((o) => ({
-        valor: o.valor,
-        text: textOpcio(dim, o, t),
-        n: o.n,
-        kg: o.kg,
-        // Lo marcado, del estado de AHORA (las facetas llegan con espera).
-        seleccionat: estaSeleccionat(fm.filtres, dim, o.valor),
-      }))
-      // Una opción recién marcada que aún no está en la faceta (la lectura va con espera).
-      for (const v of (fm.filtres[dim] as (string | null)[] | undefined) ?? []) {
-        if (!opcions.some((o) => o.valor === v)) opcions.push({ valor: v, text: textValor(dim, v), n: 0, kg: 0, seleccionat: true })
-      }
-      return { clau: dim, etiqueta: t(clauDimensio(dim)), opcions: ordenaOpcions(dim, opcions), oberta: OBERTES.includes(dim) }
-    }).filter((s) => s.opcions.length > 0)
-  }, [facetes, fm.filtres, t, textValor])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_SORTIDES, facetes, fm.filtres, { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES }),
+    [facetes, fm.filtres, etiquetaDim, textValor],
+  )
 
-  // --- Exporta a Excel -----------------------------------------------------------------------
-  const [exportant, setExportant] = useState(false)
-  async function exporta() {
-    if (invertit) { toast.error(t('sort.err_periode')); return }
-    setExportant(true)
-    const id = toast.loading(t('sort.export_inici'))
-    try {
-      const f = JSON.parse(fm.clau) as SortidesFiltres
-      const desde = f.desde ?? null
-      const hasta = f.hasta ?? null
-      // Solo lo filtrado, de 5.000 en 5.000; las espigolades y los envases, del mismo periodo.
-      const [rs, rr, re, rv] = await Promise.all([
-        carregaTotesSortides(f, ordre),
-        carregaResumSortides(f, per),
-        carregaEspigoladesPeriode(desde, hasta),
-        carregaEnvasosPeriode(desde, hasta),
-      ])
-      if (!rs.ok || !rr.ok || !re.ok || !rv.ok) { toast.error(t('sort.export_err'), { id }); return }
-      if (rs.data.length === 0) { toast.info(t('sort.export_buit'), { id }); return }
-      const blob = await blobAnalisi({
-        files: rs.data, resum: rr.data, espigolades: re.data, envasos: rv.data, filtres: xips.map(textXip),
-      }, t)
-      if (!blob) { toast.error(t('sort.export_err'), { id }); return }
-      descarregarBlob(nomFitxerAnalisi(f, avuiLocal()), blob)
-      toast.success(t('sort.export_ok', { n: rs.data.length }), { id })
-    } finally {
-      setExportant(false)
-    }
+  // --- Exportar: Excel (las cinco hojas) y PDF (las columnas elegidas) ---------------------------
+  // Los dos, SOLO lo filtrado y en el orden de la tabla. Lanzan si algo falla: `BotonsExporta`
+  // pone el toast (y avisa de antemano de cuántas filas saldrán).
+  const contextExport = () => ({
+    filtres: xips.map(parts).map(([filtre, valor]) => ({ filtre, valor })),
+    ordre: textOrdreSortides(ord.ordre, t),
+    generat: new Date(),
+    textos: textosExport(t),
+  })
+  async function exportaExcel(): Promise<number> {
+    if (invertit) throw new Error('rang_invertit')
+    const f = JSON.parse(fm.clau) as SortidesFiltres
+    const desde = f.desde ?? null
+    const hasta = f.hasta ?? null
+    // Solo lo filtrado, de 5.000 en 5.000; las espigolades y los envases, del mismo periodo.
+    const [rs, rr, re, rv] = await Promise.all([
+      carregaTotesSortides(f, pOrdre),
+      carregaResumSortides(f, per),
+      carregaEspigoladesPeriode(desde, hasta),
+      carregaEnvasosPeriode(desde, hasta),
+    ])
+    if (!rs.ok || !rr.ok || !re.ok || !rv.ok) throw new Error('carrega')
+    if (rs.data.length === 0) return 0
+    const blob = await blobAnalisi({
+      files: rs.data, resum: rr.data, espigolades: re.data, envasos: rv.data, filtres: xips.map(parts),
+    }, t)
+    if (!blob) throw new Error('excel')
+    descarregarBlob(nomFitxerAnalisi(f, avuiLocal()), blob)
+    return rs.data.length
+  }
+  async function exportaPdf(): Promise<number> {
+    if (invertit) throw new Error('rang_invertit')
+    const f = JSON.parse(fm.clau) as SortidesFiltres
+    const files = await carregaTot(
+      async (limit, offset) => {
+        const r = await carregaLlistatSortides(f, pOrdre, limit, offset)
+        return r.ok ? r.data : null
+      },
+      { mida: PAGINA_EXPORTACIO, tope: MAX_FILES_PDF },
+    )
+    if (!files) throw new Error('carrega')
+    if (files.length === 0) return 0
+    const def = defPdfSortides(cols.seleccio, t)
+    const ara = new Date()
+    descarregarBlob(nomFitxer(def, 'pdf', ara), await blobPdfLlistat(def, files, { ...contextExport(), generat: ara }))
+    return files.length
   }
 
   // --- Lo que se pinta -----------------------------------------------------------------------
@@ -276,22 +258,24 @@ export default function EntradesSortides() {
   const pag = textPagina(pagina, files.length, total, MIDA_PAGINA)
   const buitKey = filtrat ? 'sort.no_match' : 'sort.empty'
   const resultats = pestanya === 'resum' ? (resum?.total.sortides ?? 0) : total
-  const avui = avuiLocal()
-  const rapidActiu = presetActiu(fm.filtres, avui)
-  const panellObert = lg ? panell.desplegat : panell.fullaOberta
+  // Las filas que saldrían al exportar: el total filtrado de la pestaña que se ve (null = cargando).
+  const nExport = pestanya === 'resum'
+    ? (resum && !carregantResum && !errorResum ? resum.total.sortides : null)
+    : (dades && !errorKey ? dades.total : null)
+  const botonsExporta = (
+    <BotonsExporta n={nExport} ambFiltres={filtrat} onExcel={exportaExcel} onPdf={exportaPdf} testidExcel="es-exporta"
+      className="order-4 w-full sm:order-none sm:w-auto" />
+  )
+  // El desplegable «Ordena» del móvil: las columnas elegidas (y la del orden vigente, si no lo está).
+  const colsSelector = [...new Set([...cols.seleccio, ord.ordre.col])]
+    .filter((c) => COLS_ORDRE_SORTIDES.some((x) => x.col === c))
+    .map((c) => ({ col: c, etiqueta: t(columna(c as ClauColumna).etiqueta) }))
+  const periode = periodeDe(DEF_SORTIDES, fm, 'periode', { t, etiqueta: t('sort.r_data'), rapids: true, avui: avuiLocal() })
 
   return (
     <Card>
       <CardHeader>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <CardTitle>{t('sort.title')}</CardTitle>
-          {!pestanyaPropia && (
-            <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" onClick={() => void exporta()}
-              disabled={exportant} data-testid="es-exporta">
-              <FileDown className="size-4" aria-hidden /> {t('sort.exporta')}
-            </Button>
-          )}
-        </div>
+        <CardTitle>{t('sort.title')}</CardTitle>
         <p className="mt-1 text-sm text-muted-foreground">{t('sort.subtitle')}</p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -314,71 +298,39 @@ export default function EntradesSortides() {
           </div>
 
           {!pestanyaPropia && (
-            <div className="mt-2 flex min-w-0 gap-4">
-              <PanellFiltres
+            <div className="mt-2">
+              <LlistatAmbFiltres
                 id="es-pf"
-                lateral={lg}
-                obert={panellObert}
-                onObert={lg ? panell.setDesplegat : panell.setFullaOberta}
-                textResultats={t('es2.veure_resultats', { n: resultats })}
+                clauPanell={CLAU_FILTRES}
+                fm={fm}
                 seccions={seccions}
-                carregant={carregantFacetes}
-                onCommuta={(dim, valor) => fm.commuta(dim as SortidesDimensio, valor)}
-                cerca={{ valor: fm.filtres.cerca ?? '', placeholder: t('sort.search'), onCanvi: fm.posaCerca }}
-                periode={{
-                  etiqueta: t('sort.r_data'),
-                  desde: fm.filtres.desde ?? '',
-                  hasta: fm.filtres.hasta ?? '',
-                  onCanvi: fm.posaRang,
-                  rapids: PRESETS_PERIODE.map((p) => ({
-                    clau: p,
-                    text: t(clauPreset(p)),
-                    actiu: rapidActiu === p,
-                    onTria: () => {
-                      if (rapidActiu === p) { fm.posaRang('', ''); return }
-                      const r = rangPreset(p, avui)
-                      fm.posaRang(r.desde, r.hasta)
-                    },
-                  })),
-                }}
-              />
-
-              <div className="min-w-0 flex-1 space-y-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* En móvil, el desplegable (orden o agrupación) baja a su propia fila, a todo el ancho. */}
-                  <div className="order-1">
-                    <BotoFiltres n={fm.actius} lateral={lg} obert={panellObert}
-                      onClick={() => (lg ? panell.setDesplegat(!panell.desplegat) : panell.setFullaOberta(true))} />
-                  </div>
-                  {pestanya === 'sortides' && (
-                    <>
-                      <div className="order-3 w-full min-w-0 sm:order-2 sm:w-64">
-                        <Desplegable id="es-ordre" mida="sm" value={ordre} aria-label={t('es2.ordena')}
-                          onChange={(v) => posaParam('ordre', v === 'data_desc' ? null : llegeixOrdre(v))}
-                          opcions={ORDRES.map((o) => ({ valor: o, text: t(clauOrdre(o)) }))} />
-                      </div>
-                      <div className="order-2 sm:order-3">
-                        <MenuColumnes seleccio={cols.seleccio} amagades={amagades} visibles={visibles.length}
-                          onCommuta={cols.commuta} onRestableix={cols.restableix} />
-                      </div>
-                    </>
-                  )}
-                  {pestanya === 'resum' && (
-                    <div className="order-3 w-full min-w-0 sm:order-2 sm:w-72">
+                carregantFacetes={carregantFacetes}
+                textXip={(x) => textXipDe(x, parts(x))}
+                periodes={[periode]}
+                cerca={{ placeholder: t('sort.search') }}
+                // El recuento repetiría la primera cifra de la franja: no se pinta.
+                n={null}
+                textResultats={t('es2.veure_resultats', { n: resultats })}
+                eines={pestanya === 'sortides' ? (
+                  <>
+                    <MenuColumnes seleccio={cols.seleccio} amagades={amagades} visibles={visibles.length}
+                      onCommuta={cols.commuta} onRestableix={cols.restableix} />
+                    {/* Por debajo de `md`, el orden también como desplegable, en su propia fila. */}
+                    <SelectorOrdre id="es-ordre" cols={colsSelector} ordre={ord.ordre} onCanvi={ord.posa}
+                      perDefecte={ORDRE_SORTIDES_PER_DEFECTE} className="order-3 w-full md:hidden" />
+                    {botonsExporta}
+                  </>
+                ) : pestanya === 'resum' ? (
+                  <>
+                    <div className="order-3 w-full min-w-0 sm:order-none sm:w-72">
                       <Desplegable id="es-per" mida="sm" value={per} aria-label={t('sort.agrupa')}
                         onChange={(v) => posaParam('per', llegeixPer(v))}
                         opcions={AGRUPACIONS.map((a) => ({ valor: a, text: `${t('sort.agrupa')}: ${t(clauPer(a))}` }))} />
                     </div>
-                  )}
-                </div>
-                <XipsFiltres
-                  xips={xips.map((x) => {
-                    const [a, b] = textXip(x)
-                    return { id: x.id, text: x.tipus === 'cerca' ? b : `${a}: ${b}`, onTreu: () => fm.setFiltres((f) => treuXip(f, x)) }
-                  })}
-                  onNeteja={fm.neteja}
-                />
-
+                    {botonsExporta}
+                  </>
+                ) : null}
+              >
                 <TabsContent value="sortides" className="space-y-4">
                   <div ref={refTaula} className="min-w-0 space-y-3">
                     {errorKey ? (
@@ -401,6 +353,7 @@ export default function EntradesSortides() {
                           </p>
                         )}
                         <TaulaSortides files={files} visibles={visibles} buitKey={buitKey} carregant={carregant}
+                          ordre={ord.ordre} onAlterna={ord.alterna}
                           onObre={(x) => dialeg.obre({ canalitzacio: x.canalizacion_id })} />
                         {total > MIDA_PAGINA && (
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-2" data-testid="es-paginacio">
@@ -444,7 +397,7 @@ export default function EntradesSortides() {
                     </>
                   )}
                 </TabsContent>
-              </div>
+              </LlistatAmbFiltres>
             </div>
           )}
 

@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import type { Locator, Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 export interface Compte { etiqueta: string; email: string; password: string; rol: string }
 
@@ -234,4 +234,79 @@ export async function opcionsDe(control: Locator): Promise<string[]> {
   await control.page().keyboard.press('Escape')
   await llista.waitFor({ state: 'hidden' })
   return textos
+}
+
+// ---------------------------------------------------------------------------
+// Panel de filtros, ordenación y exportación (filtros unificados, 01-12-2026). El panel nace
+// PLEGADO en todas las pantallas: en escritorio es una columna lateral que se despliega con
+// «Filtres» (`pf-boto`); por debajo de `lg`, una hoja que se cierra con «Mostra N…» (`pf-veure`).
+// ---------------------------------------------------------------------------
+
+/** Despliega el panel (columna u hoja) si no está ya a la vista. `dins` acota a una pestaña o zona. */
+export async function obreFiltres(page: Page, dins?: Locator): Promise<void> {
+  const arrel = dins ?? page
+  if (await arrel.getByTestId('pf-panell').first().isVisible().catch(() => false)) return
+  await arrel.getByTestId('pf-boto').first().click()
+  await arrel.getByTestId('pf-panell').first().waitFor({ state: 'visible' })
+}
+
+/** Cierra la hoja del móvil si está abierta (en escritorio la columna se queda: no molesta). */
+export async function tancaFiltres(page: Page): Promise<void> {
+  const veure = page.getByTestId('pf-veure')
+  if (await veure.isVisible().catch(() => false)) {
+    await veure.click()
+    await veure.waitFor({ state: 'hidden' })
+  }
+}
+
+/**
+ * Marca (o desmarca) una opción de una faceta: abre el panel, despliega la sección si hace falta,
+ * pulsa «Mostra'n més» si la opción está escondida y cierra la hoja en móvil. `valor` es el
+ * `data-valor` de la opción ('' = «sense valor»).
+ */
+export async function marcaFiltre(page: Page, dim: string, valor: string, opcions: { dins?: Locator; tanca?: boolean } = {}): Promise<void> {
+  const arrel = opcions.dins ?? page
+  await obreFiltres(page, opcions.dins)
+  const seccio = arrel.locator(`[data-testid="pf-seccio"][data-dim="${dim}"]`).first()
+  const opcio = seccio.locator(`[data-testid="pf-opcio"][data-valor="${valor}"]`)
+  if (!(await opcio.isVisible().catch(() => false))) {
+    const capcalera = seccio.locator('button').first()
+    if ((await capcalera.getAttribute('aria-expanded')) !== 'true') await capcalera.click()
+  }
+  if (!(await opcio.isVisible().catch(() => false))) {
+    const mes = seccio.getByTestId('pf-mes')
+    if (await mes.isVisible().catch(() => false)) await mes.click()
+  }
+  await opcio.click()
+  if (opcions.tanca !== false) await tancaFiltres(page)
+}
+
+/** «Neteja-ho tot» de los chips (no hace falta abrir el panel). */
+export async function netejaFiltres(page: Page, dins?: Locator): Promise<void> {
+  const boto = (dins ?? page).getByTestId('pf-neteja').first()
+  if (await boto.isVisible().catch(() => false)) await boto.click()
+}
+
+/** Los textos de los chips de filtros activos. */
+export async function xipsActius(page: Page, dins?: Locator): Promise<string[]> {
+  return ((dins ?? page).getByTestId('pf-xip')).allInnerTexts()
+}
+
+/**
+ * Ordena una tabla por una columna con la flecha de la cabecera (`ordre-<col>`), hasta dejarla en
+ * `dir` si se indica. Devuelve el `aria-sort` final del `th`.
+ */
+export async function ordenaPer(page: Page, col: string, dir?: 'asc' | 'desc', dins?: Locator): Promise<string | null> {
+  const boto = (dins ?? page).getByTestId(`ordre-${col}`).first()
+  const th = boto.locator('xpath=ancestor::th')
+  const objectiu = dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : null
+  for (let i = 0; i < 3; i++) {
+    const abans = await th.getAttribute('aria-sort')
+    await boto.click()
+    // Espera al nuevo render: el clic siempre cambia el `aria-sort` de la columna pulsada.
+    await expect(th).not.toHaveAttribute('aria-sort', abans ?? 'none')
+    const actual = await th.getAttribute('aria-sort')
+    if (!objectiu || actual === objectiu) return actual
+  }
+  return th.getAttribute('aria-sort')
 }

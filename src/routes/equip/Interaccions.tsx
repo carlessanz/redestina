@@ -12,71 +12,88 @@
 // «Afegir interacció» abre el mismo formulario de la ficha (`FormulariInteraccio`) en un diálogo,
 // con la entidad a elegir.
 //
-// Datos: `interaccions_llistat()` e `interaccions_opcions()` (20270616100100), solo del equipo.
-// Patrones copiados de «Entrades i sortides»: la página va atada a la clave de los filtros y de la
-// vista (cambiar algo vuelve a la 1 sin un efecto que la resetee), el buscador va al servidor con
-// espera y cada petición lleva su número para que una respuesta lenta no pise a una nueva. La
-// lógica pura vive en `lib/interaccions.ts`. 🔴 Nada de aquí sale por ningún canal (AGENTS §8).
+// FILTROS UNIFICADOS (01-12-2026): el panel lateral de «Entrades i sortides»
+// (`LlistatAmbFiltres`, plegado de entrada, buscador siempre a la vista) sobre las RPC nuevas
+// `interaccions_filtrades` (la página, con `p_ordre`) e `interaccions_facetes` (los contadores por
+// opción y, en la misma llamada, los de las tres pestañas). Dos rangos de fechas: el de la
+// interacción y el de la disponibilidad prevista. Los filtros viajan en la URL (`?f_tipus=…`) y se
+// recuerdan con la clave de siempre (lo guardado por la barra de antes se traduce al entrar). El
+// orden por columna también va en la URL (`?ordre=col.dir`) y vuelve al de la vista al cambiarla.
+// Excel y PDF de la vista filtrada y ordenada, con la marca de uso interno y confirmación previa.
+// 🔴 Nada de aquí sale por ningún canal (AGENTS §8); la descarga manual del equipo es la excepción.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
+import { avuiLocal } from '../../lib/format'
+import { descarregarBlob } from '../../lib/tancament'
 import { nombrePagines, textPagina } from '../../lib/llistatOfertes'
-import { TIPUS_NOTA_LLEGITS } from '../../lib/notesInternes'
+import { rangsInvertits, type FiltresGen, type XipDef } from '../../lib/filtresDef'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { aParamServidor } from '../../lib/ordreTaula'
+import { blobExcelLlistat, carregaTot, nomFitxer, textosExport, type ContextExport } from '../../lib/exportLlistat'
+import { blobPdfLlistat } from '../../lib/pdfLlistat'
 import {
-  ESTATS_SEGUIMENT_FILTRE, MIDA_PAGINA_INTERACCIONS, VISTES_INTERACCIONS,
-  ambFiltresInteraccions, argsFiltresInteraccions, clauBuit, clauVista, clauErrorInteraccions, clauEstatSeguiment, clauTipus,
-  llegeixOpcionsInteraccions, llegeixPaginaInteraccions, llegeixVista, opcionsZona, rangInvertitInteraccions, textZona,
-  type ArgsFiltresInteraccions,
+  COLS_ORDRE_INTERACCIONS, DEF_INTERACCIONS, DIMENSIONS_INTERACCIONS, MIDA_PAGINA_INTERACCIONS, ORDRE_PER_DEFECTE_INTERACCIONS,
+  RANG_DATA, RANG_PREVISIO, VISTES_INTERACCIONS,
+  clauBuit, clauColOrdreInteraccions, clauDimInteraccions, clauErrorInteraccions, clauRangInteraccions, clauVista,
+  ambColumnesOrdreAmagades, defExportInteraccions, llegeixFacetesInteraccions, llegeixPaginaInteraccions, llegeixVista, textOpcioInteraccions,
+  type FacetesInteraccions,
 } from '../../lib/interaccions'
-import type { FilaInteraccio, OpcionsInteraccions, PaginaInteraccions, VistaInteraccions } from '../../types'
-import { useFiltresLlistat } from '../../hooks/useFiltresLlistat'
-import { useCerca } from '../../hooks/useCerca'
-import BarraFiltres from '../../components/BarraFiltres'
+import type { FilaInteraccio, PaginaInteraccions, VistaInteraccions } from '../../types'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useLlistatServidor, type ResultatCrida } from '../../hooks/useLlistatServidor'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
 import CarregantSeccio from '../../components/CarregantSeccio'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
+import BotonsExporta from '../../components/exporta/BotonsExporta'
 import FormulariInteraccio from '../../components/fitxa/FormulariInteraccio'
 import DialegSeguimentFet, { type SeguimentPerTancar } from '../../components/fitxa/DialegSeguimentFet'
 import TaulaInteraccions from '../../components/interaccions/TaulaInteraccions'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 
-/** La espera del buscador antes de preguntar al servidor (la de «Entrades i sortides»). */
-const ESPERA_CERCA_MS = 300
+/** La clave de lo recordado: la MISMA de la barra de antes (su versión 1 se traduce al entrar). */
+const CLAU_FILTRES = 'equip-interaccions'
+/** Filas por petición al exportar (el tope de `interaccions_filtrades`) y tope de filas. */
+const MIDA_EXPORT = 1000
+const TOPE_EXPORT = 20_000
 
-const OPCIONS_BUIDES: OpcionsInteraccions = { responsables: [], productes: [], zones: [], municipis: [] }
-const ZERO: Record<VistaInteraccions, number> = { pendents: 0, historial: 0, previsions: 0 }
-
-type Resultat<T> = { ok: true; dades: T } | { ok: false; missatge: string }
+/** La página de una vista, con la vista a la que pertenece (la tabla no mezcla columnas). */
+type PaginaVista = PaginaInteraccions & { vista: VistaInteraccions }
 
 /** Una página de una vista. Nunca lanza. */
 async function carregaPagina(
-  vista: VistaInteraccions, args: ArgsFiltresInteraccions | null, pagina: number, mida: number,
-): Promise<Resultat<PaginaInteraccions>> {
+  vista: VistaInteraccions, filtres: FiltresGen, ordre: string, limit: number, offset: number,
+): Promise<ResultatCrida<PaginaVista>> {
   try {
-    const { data, error } = await supabase.rpc('interaccions_llistat', {
-      p_vista: vista, ...(args ?? {}), p_limit: mida, p_offset: pagina * mida,
+    const { data, error } = await supabase.rpc('interaccions_filtrades', {
+      p_vista: vista, p_filtres: filtres, p_ordre: ordre, p_limit: limit, p_offset: offset,
     })
     if (error) return { ok: false, missatge: error.message ?? '' }
-    return { ok: true, dades: llegeixPaginaInteraccions(data) }
+    return { ok: true, data: { ...llegeixPaginaInteraccions(data), vista } }
   } catch (e) {
     return { ok: false, missatge: e instanceof Error ? e.message : String(e) }
   }
 }
 
-/** Cuántas hay en cada vista (con esos filtros, o sin ninguno). Nunca lanza: un fallo cuenta 0. */
-async function carregaComptes(args: ArgsFiltresInteraccions | null): Promise<Record<VistaInteraccions, number>> {
-  const rs = await Promise.all(VISTES_INTERACCIONS.map((v) => carregaPagina(v, args, 0, 1)))
-  const out = { ...ZERO }
-  rs.forEach((r, i) => { if (r.ok) out[VISTES_INTERACCIONS[i]] = r.dades.total })
-  return out
+/** Las facetas de una vista y los totales de las tres. Nunca lanza. */
+async function carregaFacetes(vista: VistaInteraccions, filtres: FiltresGen): Promise<ResultatCrida<FacetesInteraccions>> {
+  try {
+    const { data, error } = await supabase.rpc('interaccions_facetes', { p_vista: vista, p_filtres: filtres })
+    if (error) return { ok: false, missatge: error.message ?? '' }
+    return { ok: true, data: llegeixFacetesInteraccions(data) }
+  } catch (e) {
+    return { ok: false, missatge: e instanceof Error ? e.message : String(e) }
+  }
 }
 
 export default function Interaccions() {
@@ -91,118 +108,111 @@ export default function Interaccions() {
       const n = new URLSearchParams(prev)
       if (nova === 'pendents') n.delete('vista')
       else n.set('vista', nova)
+      // Cada vista ordena por sus columnas: al cambiarla, vuelve a su orden de siempre.
+      n.delete('ordre')
       return n
     }, { replace: true, preventScrollReset: true })
   }
 
-  // --- Filtros y buscador --------------------------------------------------------------------
-  const f = useFiltresLlistat('equip-interaccions')
-  const { cerca, setCerca } = useCerca()
-  const [cercaServ, setCercaServ] = useState(cerca)
-  useEffect(() => {
-    const id = setTimeout(() => setCercaServ(cerca), ESPERA_CERCA_MS)
-    return () => clearTimeout(id)
-  }, [cerca])
-  const args = useMemo(
-    () => argsFiltresInteraccions({ valors: f.valors, desDe: f.desDe, finsA: f.finsA, cerca: cercaServ }),
-    [f.valors, f.desDe, f.finsA, cercaServ],
-  )
-  const clauArgs = JSON.stringify(args)
-  const invertit = rangInvertitInteraccions(args)
-  const filtrat = ambFiltresInteraccions(args)
+  // --- Filtros y orden -------------------------------------------------------------------------
+  const fm = useFiltresMultiples(CLAU_FILTRES, DEF_INTERACCIONS, { url: true })
+  const filtres = fm.filtres
+  const invertit = rangsInvertits(DEF_INTERACCIONS, filtres).length > 0
+  const filtrat = fm.actius > 0
+  const ordreTaula = useOrdreTaula<FilaInteraccio>({
+    cols: COLS_ORDRE_INTERACCIONS[vista], perDefecte: ORDRE_PER_DEFECTE_INTERACCIONS[vista], url: 'ordre',
+  })
+  const ordre = ordreTaula.ordre
+  const ordreServ = aParamServidor(ordre)
+
+  // --- La página (atada a vista, filtros y orden) y las facetas, con espera --------------------
+  const llistat = useLlistatServidor<PaginaVista, FacetesInteraccions>({
+    clau: `${vista}|${fm.clau}|${ordreServ}`,
+    clauFacetes: `${vista}|${fm.clau}`,
+    mida: MIDA_PAGINA_INTERACCIONS,
+    errorPrevi: invertit ? 'ixs.err_rang' : null,
+    clauError: clauErrorInteraccions,
+    pagina: (offset, limit) => carregaPagina(vista, filtres, ordreServ, limit, offset),
+    facetes: () => carregaFacetes(vista, filtres),
+    etiquetesDe: (f) => DIMENSIONS_INTERACCIONS.flatMap((d) =>
+      (f.facetes[d] ?? []).map((o) => [`${d}:${o.valor ?? ''}`, o.etiqueta ?? ''] as const)),
+  })
+  const { dades, carregant, error: errorKey, pagina, anaAPagina, facetes, carregantFacetes, etiquetes } = llistat
+
+  // --- Cuántas hay en cada vista sin filtros («Mostrant n de m») --------------------------------
   // Sube tras añadir una interacción o cerrar un seguimiento: todo se relee.
   const [versio, setVersio] = useState(0)
-  const recarrega = useCallback(() => setVersio((v) => v + 1), [])
-
-  // --- Las opciones de los filtros -----------------------------------------------------------
-  const [opcions, setOpcions] = useState<OpcionsInteraccions>(OPCIONS_BUIDES)
-  const [orgs, setOrgs] = useState<{ ids: string[]; noms: Record<string, string> }>({ ids: [], noms: {} })
-  const [totalsSenseFiltres, setTotalsSenseFiltres] = useState(ZERO)
+  const recarregaLlistat = llistat.recarrega
+  const recarrega = useCallback(() => { setVersio((v) => v + 1); recarregaLlistat() }, [recarregaLlistat])
+  const [totalsSenseFiltres, setTotalsSenseFiltres] = useState<FacetesInteraccions['comptes'] | null>(null)
   useEffect(() => {
     let viu = true
-    void (async () => {
-      try {
-        const { data } = await supabase.rpc('interaccions_opcions')
-        if (viu) setOpcions(llegeixOpcionsInteraccions(data))
-      } catch { /* sin opciones: los desplegables no salen */ }
-    })()
-    void carregaComptes(null).then((c) => { if (viu) setTotalsSenseFiltres(c) })
+    void carregaFacetes('historial', {}).then((r) => { if (viu && r.ok) setTotalsSenseFiltres(r.data.comptes) })
     return () => { viu = false }
   }, [versio])
-  // Las entidades, para el filtro «Entitat» (buscador predictivo).
-  useEffect(() => {
-    let viu = true
-    void supabase.from('v_organizaciones').select('id, nombre').order('nombre').then(({ data }) => {
-      if (!viu) return
-      const files = (data ?? []) as { id: string; nombre: string | null }[]
-      setOrgs({ ids: files.map((o) => o.id), noms: Object.fromEntries(files.map((o) => [o.id, o.nombre ?? '—'])) })
-    })
-    return () => { viu = false }
-  }, [])
-  const nomResponsable = useMemo(
-    () => Object.fromEntries(opcions.responsables.map((r) => [r.id, r.nom])) as Record<string, string>,
-    [opcions.responsables],
+
+  // --- Textos de las opciones y de los chips ----------------------------------------------------
+  const textValor = useCallback((dim: string, valor: string | null, etiqueta?: string | null) =>
+    textOpcioInteraccions(dim, valor, etiqueta || etiquetes[`${dim}:${valor ?? ''}`] || null, t), [etiquetes, t])
+  const etiquetaDim = useCallback((dim: string) => t(clauDimInteraccions(dim)), [t])
+  const parts = useCallback((x: XipDef): [string, string] =>
+    partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: (r) => t(clauRangInteraccions(r)), t }),
+  [etiquetaDim, textValor, t])
+
+  const seccions = useMemo(
+    () => seccionsDe(DEF_INTERACCIONS, facetes?.facetes, fm.filtres, { etiqueta: etiquetaDim, text: textValor, obertes: ['tipus', 'estat'] }),
+    [facetes, fm.filtres, etiquetaDim, textValor],
   )
+  const avui = avuiLocal()
+  const periodes = [
+    periodeDe(DEF_INTERACCIONS, fm, RANG_DATA, { t, etiqueta: t('ixs.r_data'), rapids: true, avui }),
+    periodeDe(DEF_INTERACCIONS, fm, RANG_PREVISIO, { t, etiqueta: t('ixs.r_prev') }),
+  ]
 
-  // --- Cuántas hay en cada vista con los filtros puestos (las pestañas) ----------------------
-  const [comptes, setComptes] = useState(ZERO)
-  const peticioComptes = useRef(0)
-  useEffect(() => {
-    const meva = ++peticioComptes.current
-    if (invertit) return
-    void carregaComptes(JSON.parse(clauArgs) as ArgsFiltresInteraccions).then((c) => {
-      if (meva === peticioComptes.current) setComptes(c)
-    })
-  }, [clauArgs, invertit, versio])
-
-  // --- La página de la vista, atada a la vista y a la clave de los filtros -------------------
-  const clauPagina = `${vista}|${clauArgs}`
-  const [paginaFiltres, setPaginaFiltres] = useState({ clau: clauPagina, n: 0 })
-  const pagina = paginaFiltres.clau === clauPagina ? paginaFiltres.n : 0
-  const anaAPagina = (n: number) => setPaginaFiltres({ clau: clauPagina, n })
-  const [dades, setDades] = useState<PaginaInteraccions | null>(null)
-  const [dadesVista, setDadesVista] = useState<VistaInteraccions>(vista)
-  const [carregant, setCarregant] = useState(true)
-  const [errorKey, setErrorKey] = useState<string | null>(null)
-  const peticio = useRef(0)
-
-  useEffect(() => {
-    const meva = ++peticio.current
-    if (invertit) { setErrorKey('ixs.err_rang'); setCarregant(false); return }
-    setErrorKey(null)
-    setCarregant(true)
-    void carregaPagina(vista, JSON.parse(clauArgs) as ArgsFiltresInteraccions, pagina, MIDA_PAGINA_INTERACCIONS).then((r) => {
-      if (meva !== peticio.current) return
-      if (!r.ok) { setErrorKey(clauErrorInteraccions(r.missatge)); setDades(null); setCarregant(false); return }
-      // La página se ha quedado más allá del final (se ha cerrado un seguimiento): a la última.
-      if (r.dades.files.length === 0 && pagina > 0 && r.dades.total > 0) {
-        setPaginaFiltres({ clau: clauPagina, n: nombrePagines(r.dades.total, MIDA_PAGINA_INTERACCIONS) - 1 })
-        return
-      }
-      setErrorKey(null)
-      setDades(r.dades)
-      setDadesVista(vista)
-      setCarregant(false)
-    })
-  }, [vista, clauArgs, clauPagina, invertit, pagina, versio])
+  // --- Exportar: la vista actual, filtrada y ordenada, todas las páginas ------------------------
+  async function exporta(format: 'xlsx' | 'pdf'): Promise<number> {
+    const files = await carregaTot<FilaInteraccio>(async (limit, offset) => {
+      const r = await carregaPagina(vista, filtres, ordreServ, limit, offset)
+      return r.ok ? r.data : null
+    }, { mida: MIDA_EXPORT, tope: TOPE_EXPORT })
+    if (!files) throw new Error('export_interaccions')
+    if (files.length === 0) return 0
+    const def = defExportInteraccions(vista, t)
+    const ctx: ContextExport = {
+      filtres: [
+        { filtre: t('ixs.f_vista'), valor: t(clauVista(vista)) },
+        ...fm.xips.map((x) => { const [filtre, valor] = parts(x); return { filtre, valor } }),
+      ],
+      ordre: t('ord.opcio', { col: t(clauColOrdreInteraccions(ordre.col)), dir: t(ordre.dir === 'asc' ? 'ord.asc' : 'ord.desc') }),
+      generat: new Date(),
+      textos: textosExport(t),
+    }
+    const blob = format === 'xlsx' ? await blobExcelLlistat(def, files, ctx) : await blobPdfLlistat(def, files, ctx)
+    descarregarBlob(nomFitxer(def, format, ctx.generat), blob)
+    return files.length
+  }
 
   // --- Añadir y cerrar -----------------------------------------------------------------------
   const [nova, setNova] = useState(false)
   const [perTancar, setPerTancar] = useState<SeguimentPerTancar | null>(null)
 
   // --- Lo que se pinta -----------------------------------------------------------------------
+  // Mientras llega la vista nueva, la tabla de la anterior se queda (atenuada) en vez de pintar
+  // sus filas con las columnas de la otra; los recuentos solo valen si son de esta vista.
+  const dadesVista = dades?.vista ?? vista
+  const actual = dades && dades.vista === vista ? dades : null
   const files: FilaInteraccio[] = dades?.files ?? []
   const total = dades?.total ?? 0
   const nPagines = nombrePagines(total, MIDA_PAGINA_INTERACCIONS)
   const pag = textPagina(pagina, files.length, total, MIDA_PAGINA_INTERACCIONS)
   const buitKey = filtrat ? 'ixs.no_match' : clauBuit(vista)
-  const valorsZona = opcionsZona(opcions)
-  const posaPrev = (clau: 'prev_desde' | 'prev_hasta', v: string) => {
-    const n = { ...f.valors }
-    if (v) n[clau] = v
-    else delete n[clau]
-    f.setValors(n)
-  }
+  const comptes = facetes?.comptes ?? null
+  const n = actual ? actual.total : null
+  // «Ordena» como desplegable solo si alguna columna que ordena no cabe en el ancho de la tabla
+  // (el del contenedor: con el panel abierto, también en escritorio).
+  const [refCos, ampleCos] = useAmpleElement()
+  const ordreAmagat = ambColumnesOrdreAmagades(dadesVista, ampleCos)
+  const colsSelector = COLS_ORDRE_INTERACCIONS[vista].map((c) => ({ col: c.col, etiqueta: t(clauColOrdreInteraccions(c.col)) }))
 
   return (
     <Card>
@@ -216,41 +226,9 @@ export default function Interaccions() {
         <p className="mt-1 text-sm text-muted-foreground">{t('ixs.subtitle')}</p>
       </CardHeader>
       <CardContent className="space-y-4">
-        <Input type="search" placeholder={t('ixs.search')} value={cerca} onChange={(e) => setCerca(e.target.value)}
-          aria-label={t('ixs.search')} data-testid="int-cerca" />
-        <BarraFiltres
-          id="int"
-          desplegables={[
-            { clau: 'entitat', etiquetaKey: 'ixs.f_entitat', opcions: orgs.ids, text: (v: string) => orgs.noms[v] ?? v, cercador: true },
-            { clau: 'zona', etiquetaKey: 'ixs.f_zona', opcions: valorsZona, text: (v: string) => textZona(v, opcions), cercador: true },
-            { clau: 'tipus', etiquetaKey: 'ixs.f_tipus', opcions: [...TIPUS_NOTA_LLEGITS], text: (v: string) => t(clauTipus(v)), cercador: false },
-            { clau: 'responsable', etiquetaKey: 'ixs.f_responsable', opcions: opcions.responsables.map((r) => r.id), text: (v: string) => nomResponsable[v] ?? v, cercador: false },
-            { clau: 'producte', etiquetaKey: 'fl.d_producte', opcions: opcions.productes },
-            { clau: 'estat', etiquetaKey: 'ixs.f_estat', opcions: [...ESTATS_SEGUIMENT_FILTRE], text: (v: string) => t(clauEstatSeguiment(v)), cercador: false },
-          ]}
-          valors={f.valors}
-          onValors={f.setValors}
-          rang={{ etiquetaKey: 'ixs.r_data', desDe: f.desDe, finsA: f.finsA, onCanvi: f.setRang }}
-          extra={(
-            <>
-              <div className="min-w-0 space-y-1 md:w-36">
-                <Label htmlFor="int-prev-des" className="text-xs font-normal text-muted-foreground">{t('ixs.r_prev')} · {t('fl.des_de')}</Label>
-                <Input id="int-prev-des" type="date" className="md:h-7" value={f.valors.prev_desde ?? ''}
-                  onChange={(e) => posaPrev('prev_desde', e.target.value)} />
-              </div>
-              <div className="min-w-0 space-y-1 md:w-36">
-                <Label htmlFor="int-prev-fins" className="text-xs font-normal text-muted-foreground">{t('fl.fins_a')}</Label>
-                <Input id="int-prev-fins" type="date" className="md:h-7" value={f.valors.prev_hasta ?? ''}
-                  onChange={(e) => posaPrev('prev_hasta', e.target.value)} />
-              </div>
-            </>
-          )}
-          mostrant={comptes[vista]}
-          total={totalsSenseFiltres[vista]}
-        />
-
         <Tabs value={vista} onValueChange={canviaVista}>
-          {/* Tres pestañas: en móvil, el nombre corto de las previsiones para que quepan a 360 px. */}
+          {/* Tres pestañas: en móvil, el nombre corto de las previsiones para que quepan a 360 px.
+              El contador de cada una, con todos los filtros puestos (`interaccions_facetes`). */}
           <TabsList className="w-full sm:w-fit">
             {VISTES_INTERACCIONS.map((v) => (
               <TabsTrigger key={v} value={v} className="px-1 sm:px-2" data-testid={`int-tab-${v}`}>
@@ -260,41 +238,68 @@ export default function Interaccions() {
                     <span className="sm:hidden">{t('ixs.tab_previsions_curt')}</span>
                   </>
                 ) : t(clauVista(v))}
-                <span className="text-xs tabular-nums text-muted-foreground" data-testid={`int-compte-${v}`}>{comptes[v]}</span>
+                <span className="text-xs tabular-nums text-muted-foreground" data-testid={`int-compte-${v}`}>
+                  {comptes ? comptes[v] : ''}
+                </span>
               </TabsTrigger>
             ))}
           </TabsList>
         </Tabs>
 
-        {errorKey ? (
-          <p className="text-sm text-error" role="alert">{t(errorKey)}</p>
-        ) : !dades ? (
-          <CarregantSeccio files={5} ambCapcalera={false} />
-        ) : (
-          <>
-            {/* Mientras llega la vista nueva, la tabla de la anterior se queda (atenuada) en vez de
-                pintar sus filas con las columnas de la otra. */}
-            <TaulaInteraccions vista={dadesVista} files={files} buitKey={buitKey}
-              carregant={carregant} onFet={(x) => setPerTancar({ id: x.id, propera_accio: x.propera_accio })} />
-            {total > MIDA_PAGINA_INTERACCIONS && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2" data-testid="int-paginacio">
-                <span className="text-sm text-muted-foreground tabular-nums" aria-live="polite">
-                  {t('off.pag_rang', { a: pag.a, b: pag.b, total: pag.total })}
-                </span>
-                <div className="flex gap-2">
-                  <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina === 0 || carregant}
-                    onClick={() => anaAPagina(pagina - 1)}>
-                    <ChevronLeft className="size-4" aria-hidden /> {t('off.pag_anterior')}
-                  </Button>
-                  <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina >= nPagines - 1 || carregant}
-                    onClick={() => anaAPagina(pagina + 1)}>
-                    {t('off.pag_seguent')} <ChevronRight className="size-4" aria-hidden />
-                  </Button>
+        <LlistatAmbFiltres
+          id="int-pf"
+          clauPanell={CLAU_FILTRES}
+          fm={fm}
+          seccions={seccions}
+          carregantFacetes={carregantFacetes}
+          textXip={(x) => textXipDe(x, parts(x))}
+          periodes={periodes}
+          cerca={{ placeholder: t('ixs.search'), testid: 'int-cerca' }}
+          n={n}
+          total={totalsSenseFiltres ? totalsSenseFiltres[vista] : null}
+          eines={(
+            <>
+              <BotonsExporta n={n} ambFiltres={filtrat} usIntern
+                onExcel={() => exporta('xlsx')} onPdf={() => exporta('pdf')} />
+              {/* Con columnas escondidas (y sus flechas), el orden como desplegable. */}
+              {ordreAmagat && (
+                <SelectorOrdre id="int-ordre" cols={colsSelector} ordre={ordre} onCanvi={ordreTaula.posa}
+                  perDefecte={ORDRE_PER_DEFECTE_INTERACCIONS[vista]} className="w-full" />
+              )}
+            </>
+          )}
+        >
+          <div ref={refCos} className="min-w-0 space-y-3">
+          {errorKey ? (
+            <p className="text-sm text-error" role="alert">{t(errorKey)}</p>
+          ) : !dades ? (
+            <CarregantSeccio files={5} ambCapcalera={false} />
+          ) : (
+            <>
+              <TaulaInteraccions vista={dadesVista} files={files} buitKey={buitKey}
+                carregant={carregant} onFet={(x) => setPerTancar({ id: x.id, propera_accio: x.propera_accio })}
+                ordre={ordre} onAlterna={ordreTaula.alterna} />
+              {total > MIDA_PAGINA_INTERACCIONS && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2" data-testid="int-paginacio">
+                  <span className="text-sm text-muted-foreground tabular-nums" aria-live="polite">
+                    {t('off.pag_rang', { a: pag.a, b: pag.b, total: pag.total })}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina === 0 || carregant}
+                      onClick={() => anaAPagina(pagina - 1)}>
+                      <ChevronLeft className="size-4" aria-hidden /> {t('off.pag_anterior')}
+                    </Button>
+                    <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina >= nPagines - 1 || carregant}
+                      onClick={() => anaAPagina(pagina + 1)}>
+                      {t('off.pag_seguent')} <ChevronRight className="size-4" aria-hidden />
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            )}
-          </>
-        )}
+              )}
+            </>
+          )}
+          </div>
+        </LlistatAmbFiltres>
       </CardContent>
 
       <Dialog open={nova} onOpenChange={setNova}>

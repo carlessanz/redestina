@@ -31,20 +31,22 @@ import { useT } from '../../lib/i18n'
 import { useOrganitzacio } from '../../hooks/useAppContext'
 import { useConveni } from '../../hooks/useConveni'
 import { clauErrorInteres, manifestaInteres } from '../../lib/ofertes'
-import { estatSimpleInteres, puntInteres } from '../../lib/procesOferta'
+import { ESTATS_SIMPLES_INTERES, estatSimpleInteres, puntInteres } from '../../lib/procesOferta'
 import { avuiMadrid, dataCurta, kg as fmtKg, preu as fmtPreu } from '../../lib/format'
-import { categoriaDeFamilia } from '../../lib/filtresMercat'
-import { filtraLlistat, opcionsDisponibles, type Dimensio } from '../../lib/filtres'
+import { CATEGORIES_PRODUCTE, categoriaDeFamilia } from '../../lib/filtresMercat'
 import { provinciesDe } from '../../lib/territori'
-import { useFiltresLlistat } from '../../hooks/useFiltresLlistat'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
 import { useTerritori } from '../../hooks/useTerritori'
-import BarraFiltres from '../../components/BarraFiltres'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
 import BadgeEstat from '../../components/proces/BadgeEstat'
 import { FotoOfertaResolta, useFotosOfertes } from '../../components/FotosOferta'
 import type { ConvenioTipo, Excedente, Modalitat, OfertaRespuesta } from '../../types'
 import DialegFirmaConveni from '../../components/DialegFirmaConveni'
 import { convenisQueFalten, type Equivalencia } from '../../lib/convenisEquivalents'
-import { ambPreu, modalitatsDe, modalitatsPossibles, textModalitats } from '../../lib/modalitats'
+import { MODALITATS_IDS, ambPreu, modalitatsDe, modalitatsPossibles, textModalitats } from '../../lib/modalitats'
 import SelectorModalitat from '../../components/SelectorModalitat'
 import { isoRecollida } from '../../lib/franja'
 import CampsRecollida from '../../components/CampsRecollida'
@@ -78,6 +80,42 @@ type OfertaMercat = OfertaReceptor & Pick<Excedente, 'dies_recollida'> & {
   /** Multiproducto (fase 6): el grupo de la oferta, o null si va sola. */
   disponibilitat_id: string | null
 }
+
+// ---------------------------------------------------------------------------
+// Los filtros (filtros unificados, 01-12-2026): el panel lateral común, plegado de entrada, con
+// selección múltiple y contadores por opción (`facetesClient`, sobre las ofertas ya cargadas). Las
+// mismas dimensiones que tenía la barra de antes y el rango «Disponible fins». Se recuerdan por
+// entidad con la clave de siempre (`mercat:<entidad>`; lo guardado por la barra vieja se lee y se
+// traduce a listas) y viajan en la URL (`?f_comarca=…`) junto a `?oferta=` y `?disponibilitat=`,
+// que no se tocan.
+// ---------------------------------------------------------------------------
+
+/** El estado del interés propio: «Per demanar» si todavía no lo ha pedido, si no su estado simple. */
+const ESTATS_MERCAT: readonly string[] = ['per_demanar', ...ESTATS_SIMPLES_INTERES]
+
+const DEF_MERCAT: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'provincia', tipus: 'oberta' },
+    { clau: 'comarca', tipus: 'oberta' },
+    { clau: 'categoria', tipus: 'tancada', valors: CATEGORIES_PRODUCTE },
+    { clau: 'producte', tipus: 'oberta' },
+    { clau: 'modalitat', tipus: 'tancada', valors: MODALITATS_IDS, ambNull: true },
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_MERCAT },
+  ],
+}
+
+/** La etiqueta de cada dimensión (literales: los ve `tests/cobertura.test.ts`). */
+const ETIQUETA_MERCAT: Record<string, string> = {
+  provincia: 'fl.d_provincia',
+  comarca: 'fl.d_comarca',
+  categoria: 'fl.d_categoria',
+  producte: 'fl.d_producte',
+  modalitat: 'fl.d_modalitat',
+  estat: 'fl.d_estat',
+}
+
+/** Las secciones que se abren desplegadas. */
+const OBERTES_MERCAT = ['categoria', 'modalitat'] as const
 
 function vencuda(o: Pick<OfertaReceptor, 'disponible_hasta'>, avui: string): boolean {
   return o.disponible_hasta != null && o.disponible_hasta.slice(0, 10) < avui
@@ -141,14 +179,14 @@ export default function Mercat() {
     return () => { viu = false }
   }, [entidadId])
 
-  // La barra de filtros común (fase 1 del feedback del 08-10-2026, informe del 16-11): provincia,
-  // zona, tipo de producto, producto, modalidad, estado y «disponible fins». Por defecto, sin
-  // filtro: se ve todo lo que la RLS deja ver. Recordado por entidad en este navegador.
+  // Los filtros (provincia, zona, tipo de producto, producto, modalidad, estado y «disponible
+  // fins»; `DEF_MERCAT`). Por defecto, sin filtro: se ve todo lo que la RLS deja ver. Recordados
+  // por entidad en este navegador y reflejados en la URL.
   // ⚠️ D3: ni el municipio ni su código llegan aquí; la provincia sale de la COMARCA (las de una
-  //    comarca repartida, todas: `territori.ts`). Las dimensiones se montan más abajo, después de
+  //    comarca repartida, todas: `territori.ts`). Los extractores se montan más abajo, después de
   //    `puntDe` y `compatibles`, sin hooks: van detrás del `return` temprano.
   const territori = useTerritori()
-  const filtres = useFiltresLlistat(entidadId ? `mercat:${entidadId}` : null)
+  const fm = useFiltresMultiples(entidadId ? `mercat:${entidadId}` : null, DEF_MERCAT, { url: true })
 
   const carrega = useCallback(async () => {
     // ⚠️ Columnas explícitas y en UN literal (§7): sin `texto_oferta`, `id_excedente`,
@@ -351,30 +389,37 @@ export default function Mercat() {
 
   // Los filtros. La modalidad mira las que ESTA entidad puede recibir de la oferta, no todas
   // las de la oferta; el estado, el de su interés («Per demanar» si todavía no lo ha pedido).
-  const dims: Dimensio<OfertaReceptor>[] = [
-    { clau: 'provincia', etiquetaKey: 'fl.d_provincia', valor: (o) => provinciesDe(null, o.comarca, territori.perComarca) },
-    { clau: 'comarca', etiquetaKey: 'fl.d_comarca', valor: (o) => o.comarca },
-    { clau: 'categoria', etiquetaKey: 'fl.d_categoria', valor: (o) => categoriaDeFamilia(o.familia) },
-    { clau: 'producte', etiquetaKey: 'fl.d_producte', valor: (o) => o.producto },
-    { clau: 'modalitat', etiquetaKey: 'fl.d_modalitat', valor: (o) => compatibles(o) },
-    {
-      clau: 'estat', etiquetaKey: 'fl.d_estat',
-      valor: (o) => { const p = puntDe(o); return p ? estatSimpleInteres(p).estat : 'per_demanar' },
-    },
-  ]
-  const rang = { data: (o: OfertaReceptor) => o.disponible_hasta, desDe: filtres.desDe, finsA: filtres.finsA }
-  const visibles = filtraLlistat(ofertes, dims, filtres.valors, rang)
+  const dc: DefClient<OfertaMercat> = {
+    dims: [
+      { clau: 'provincia', valor: (o) => provinciesDe(null, o.comarca, territori.perComarca) },
+      { clau: 'comarca', valor: (o) => o.comarca },
+      { clau: 'categoria', valor: (o) => categoriaDeFamilia(o.familia) },
+      { clau: 'producte', valor: (o) => o.producto },
+      { clau: 'modalitat', valor: (o) => compatibles(o) },
+      { clau: 'estat', valor: (o) => { const p = puntDe(o); return p ? estatSimpleInteres(p).estat : 'per_demanar' } },
+    ],
+    rangs: [{ clau: 'periode', data: (o) => o.disponible_hasta }],
+    cerca: (o) => [o.producto, o.variedad, o.comarca],
+  }
+  const { files: visibles, facetes } = calculaFacetes(ofertes, dc, DEF_MERCAT, fm.filtres)
   // Cuántas ofertas de cada disponibilidad ve esta entidad (el distintivo, solo si hay más de una).
   const germanes: Record<string, number> = {}
   for (const o of ofertes) if (o.disponibilitat_id) germanes[o.disponibilitat_id] = (germanes[o.disponibilitat_id] ?? 0) + 1
   // Las que ya ha pedido (con interés propio que no es una oferta por contestar): no se repiten.
   const jaDemanades = new Set(Object.values(meves).filter((r) => r.estado !== 'pendent').map((r) => r.excedente_id))
-  const textDim = (clau: string) => (v: string): string => {
-    if (clau === 'categoria') return t(v === 'altres' ? 'mk.f_other' : `pr.o_${v}`)
-    if (clau === 'modalitat') return t(`od.mod_${v}`)
-    if (clau === 'estat') return v === 'per_demanar' ? t('fl.v_per_demanar') : t(`est.i_${v}`)
+  const textValor = (dim: string, v: string | null): string => {
+    if (v === null) return t('pf.sense_valor')
+    if (dim === 'categoria') return t(v === 'altres' ? 'mk.f_other' : `pr.o_${v}`)
+    if (dim === 'modalitat') return t(`od.mod_${v}`)
+    if (dim === 'estat') return v === 'per_demanar' ? t('fl.v_per_demanar') : t(`est.i_${v}`)
     return v
   }
+  const etiquetaDim = (dim: string) => t(ETIQUETA_MERCAT[dim] ?? dim)
+  const seccions = seccionsDe(DEF_MERCAT, facetes, fm.filtres,
+    { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES_MERCAT })
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('fl.r_disponibilitat'), t }))
+  const periode = periodeDe(DEF_MERCAT, fm, 'periode', { t, etiqueta: t('fl.r_disponibilitat') })
 
   return (
     <Card>
@@ -424,109 +469,113 @@ export default function Mercat() {
           <p className="text-sm text-muted-foreground">{t('mk.empty')}</p>
         )}
         {!carregant && !errorCarrega && ofertes.length > 0 && (
-          <BarraFiltres
-            id="mk"
-            desplegables={dims.map((d) => ({
-              clau: d.clau, etiquetaKey: d.etiquetaKey,
-              opcions: opcionsDisponibles(ofertes, dims, d.clau, filtres.valors, rang),
-              text: textDim(d.clau),
-            }))}
-            valors={filtres.valors}
-            onValors={filtres.setValors}
-            rang={{ etiquetaKey: 'fl.r_disponibilitat', desDe: filtres.desDe, finsA: filtres.finsA, onCanvi: filtres.setRang }}
-            mostrant={visibles.length}
+          <LlistatAmbFiltres
+            id="mk-pf"
+            clauPanell="receptor-mercat"
+            fm={fm}
+            seccions={seccions}
+            textXip={textXip}
+            periodes={[periode]}
+            cerca={{ placeholder: t('mk.cerca') }}
+            n={visibles.length}
             total={ofertes.length}
-          />
-        )}
-        {!carregant && !errorCarrega && ofertes.length > 0 && visibles.length === 0 && (
-          <p className="text-sm text-muted-foreground">{t('mk.f_empty', { n: ofertes.length })}</p>
-        )}
-        {visibles.map((o) => {
-          const punt = puntDe(o)
-          const motiu = motiuNoPot(o)
-          // La tarjeta dice lo que un receptor mira primero (revisión del 23-09-2026):
-          // producto, kg, modalidad, DÓNDE —la comarca, no el municipio (D3)— y precio si
-          // hay. «Donació» va sin precio, a propósito.
-          const detall = [
-            `${fmtKg(o.kg_total)} kg`,
-            textModalitats(compatibles(o), t) || null,
-            o.comarca,
-            preuDe(o),
-            o.disponible_hasta && !vencuda(o, avui) ? t('mk.until', { date: dataCurta(o.disponible_hasta) }) : null,
-          ].filter(Boolean).join(' · ')
-          return (
-            <div key={o.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
-              {/* Toda la parte izquierda abre el detalle: es lo que se toca para «ver más». */}
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                onClick={() => obre(o, 'detall')}
-              >
-                {/* La foto primero: es lo primero que mira un receptor (revisión del 23-09). */}
-                <FotoOfertaResolta foto={foto(o)} alt={o.producto ?? ''} className="size-16" />
-                <div className="min-w-0">
-                <div className="font-medium">
-                  {o.producto ?? '—'}{o.variedad ? ` · ${o.variedad}` : ''}
-                  {esNova(o) && (
-                    <span className="ml-2 rounded-full bg-coral-suave px-2 py-0.5 text-xs font-semibold text-coral-texto">{t('mk.nova')}</span>
-                  )}
-                </div>
-                <div className="text-xs text-muted-foreground">{detall}</div>
-                {/* Multiproducto: forma parte de una disponibilidad con otras ofertas que ve. */}
-                {o.disponibilitat_id && (germanes[o.disponibilitat_id] ?? 0) > 1 && (
-                  <span className="mt-1 inline-block rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
-                    data-testid="mk-badge-grup">
-                    {t('smp.badge', { n: germanes[o.disponibilitat_id] })}
-                  </span>
-                )}
-                {vencuda(o, avui) && (
-                  <div className="text-xs font-medium text-error">{t('mk.expired')}</div>
-                )}
-                <div className="mt-0.5 text-xs font-medium text-primary">{t('mk.see_detail')}</div>
-                </div>
-              </button>
-              {punt ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <BadgeEstat clase={estatSimpleInteres(punt).clase}>
-                    {t(estatSimpleInteres(punt).key)}
-                  </BadgeEstat>
-                  {/* El equipo ha propuesto cambios: el interés sigue en curso y la respuesta
-                      se da en «Els meus interessos» (fase 5 de los puntos 4-6). */}
-                  {meves[o.id]?.aprovacio === 'proposada' && (
-                    <Button asChild size="sm" className="h-11 whitespace-normal md:h-8">
-                      <Link to={rutaPropostaCanvis(meves[o.id].id)}>{t('prop.respon')}</Link>
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                // Sin `size="sm"` y a 44px en móvil: es la única acción del panel del
-                // receptor y se repite en cada fila. En escritorio vuelve a la altura
-                // normal, donde se pulsa con ratón y 36px sobran.
-                // ⚠️ `w-full` en móvil: con la foto de 64 px, el botón en la misma fila dejaba
-                // ~69 px al texto a 375 px y el nombre se salía (§2, regla 4).
-                <Button
-                  className="h-11 w-full sm:w-auto md:h-8"
-                  disabled={motiu !== null}
-                  title={motiu ? t(motiu) : undefined}
-                  onClick={() => obre(o, 'interes')}
-                >{t('mk.interested')}</Button>
-              )}
-              {/* Multiproducto: pedir varios productos del grupo con una sola fecha. */}
-              {o.disponibilitat_id && (germanes[o.disponibilitat_id] ?? 0) > 1 && !vencuda(o, avui) && (
-                <Button variant="outline" className="h-11 w-full whitespace-normal sm:w-auto md:h-8"
-                  data-testid="mk-demana-grup"
-                  onClick={() => dialegGrup.obre({ disponibilitat: o.disponibilitat_id })}>
-                  {t('smp.demana')}
-                </Button>
-              )}
-              {/* El motivo, visible y no solo en el tooltip: en un móvil no hay hover. La
-                  caducidad ya sale en la propia tarjeta. */}
-              {!punt && motiu && motiu !== 'mk.expired' && (
-                <p className="w-full text-xs text-error">{t(motiu)}</p>
-              )}
+          >
+            {visibles.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t('mk.f_empty', { n: ofertes.length })}</p>
+            )}
+            <div className="space-y-2">
+              {visibles.map((o) => {
+                const punt = puntDe(o)
+                const motiu = motiuNoPot(o)
+                // La tarjeta dice lo que un receptor mira primero (revisión del 23-09-2026):
+                // producto, kg, modalidad, DÓNDE —la comarca, no el municipio (D3)— y precio si
+                // hay. «Donació» va sin precio, a propósito.
+                const detall = [
+                  `${fmtKg(o.kg_total)} kg`,
+                  textModalitats(compatibles(o), t) || null,
+                  o.comarca,
+                  preuDe(o),
+                  o.disponible_hasta && !vencuda(o, avui) ? t('mk.until', { date: dataCurta(o.disponible_hasta) }) : null,
+                ].filter(Boolean).join(' · ')
+                return (
+                  <div key={o.id} data-testid="mk-oferta" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+                    {/* Toda la parte izquierda abre el detalle: es lo que se toca para «ver más». */}
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      onClick={() => obre(o, 'detall')}
+                    >
+                      {/* La foto primero: es lo primero que mira un receptor (revisión del 23-09). */}
+                      <FotoOfertaResolta foto={foto(o)} alt={o.producto ?? ''} className="size-16" />
+                      <div className="min-w-0">
+                      <div className="font-medium">
+                        {o.producto ?? '—'}{o.variedad ? ` · ${o.variedad}` : ''}
+                        {esNova(o) && (
+                          <span className="ml-2 rounded-full bg-coral-suave px-2 py-0.5 text-xs font-semibold text-coral-texto">{t('mk.nova')}</span>
+                        )}
+                      </div>
+                      <div className="text-xs text-muted-foreground">{detall}</div>
+                      {/* Multiproducto: forma parte de una disponibilidad con otras ofertas que ve. */}
+                      {o.disponibilitat_id && (germanes[o.disponibilitat_id] ?? 0) > 1 && (
+                        <span className="mt-1 inline-block rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
+                          data-testid="mk-badge-grup">
+                          {t('smp.badge', { n: germanes[o.disponibilitat_id] })}
+                        </span>
+                      )}
+                      {vencuda(o, avui) && (
+                        <div className="text-xs font-medium text-error">{t('mk.expired')}</div>
+                      )}
+                      <div className="mt-0.5 text-xs font-medium text-primary">{t('mk.see_detail')}</div>
+                      </div>
+                    </button>
+                    {punt ? (
+                      // En móvil, a su propia fila (como el botón «M'interessa»): al lado de la foto
+                      // dejaba ~70 px al nombre y «Carbassa · Nova» se salía de su caja (auditoría
+                      // de desbordes del 01-12-2026).
+                      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                        <BadgeEstat clase={estatSimpleInteres(punt).clase}>
+                          {t(estatSimpleInteres(punt).key)}
+                        </BadgeEstat>
+                        {/* El equipo ha propuesto cambios: el interés sigue en curso y la respuesta
+                            se da en «Els meus interessos» (fase 5 de los puntos 4-6). */}
+                        {meves[o.id]?.aprovacio === 'proposada' && (
+                          <Button asChild size="sm" className="h-11 whitespace-normal md:h-8">
+                            <Link to={rutaPropostaCanvis(meves[o.id].id)}>{t('prop.respon')}</Link>
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      // Sin `size="sm"` y a 44px en móvil: es la única acción del panel del
+                      // receptor y se repite en cada fila. En escritorio vuelve a la altura
+                      // normal, donde se pulsa con ratón y 36px sobran.
+                      // ⚠️ `w-full` en móvil: con la foto de 64 px, el botón en la misma fila dejaba
+                      // ~69 px al texto a 375 px y el nombre se salía (§2, regla 4).
+                      <Button
+                        className="h-11 w-full sm:w-auto md:h-8"
+                        disabled={motiu !== null}
+                        title={motiu ? t(motiu) : undefined}
+                        onClick={() => obre(o, 'interes')}
+                      >{t('mk.interested')}</Button>
+                    )}
+                    {/* Multiproducto: pedir varios productos del grupo con una sola fecha. */}
+                    {o.disponibilitat_id && (germanes[o.disponibilitat_id] ?? 0) > 1 && !vencuda(o, avui) && (
+                      <Button variant="outline" className="h-11 w-full whitespace-normal sm:w-auto md:h-8"
+                        data-testid="mk-demana-grup"
+                        onClick={() => dialegGrup.obre({ disponibilitat: o.disponibilitat_id })}>
+                        {t('smp.demana')}
+                      </Button>
+                    )}
+                    {/* El motivo, visible y no solo en el tooltip: en un móvil no hay hover. La
+                        caducidad ya sale en la propia tarjeta. */}
+                    {!punt && motiu && motiu !== 'mk.expired' && (
+                      <p className="w-full text-xs text-error">{t(motiu)}</p>
+                    )}
+                  </div>
+                )
+              })}
             </div>
-          )
-        })}
+          </LlistatAmbFiltres>
+        )}
       </CardContent>
 
       {/* UN solo diálogo, con dos modos: el detalle de la oferta y, desde él, el interés.

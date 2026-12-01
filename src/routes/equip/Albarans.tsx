@@ -16,6 +16,10 @@
 // CONCILIA. Cada pestaña es una parada de ese camino y, sobre todo, una cosa que alguien
 // tiene que hacer hoy. «Pendents de confirmar» va ordenada por días de espera porque es la
 // única que se resuelve sola con el tiempo… o no se resuelve nunca.
+//
+// Flechas en la cabecera (01-12-2026): un orden para las cinco pestañas, en la URL (`?ordre=col.dir`).
+// Al entrar no hay ninguna columna activa: cada pestaña conserva su orden de siempre (por fecha;
+// «Pendents de confirmar», por días de espera). Por debajo de `xl`, el desplegable «Ordena».
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
@@ -24,10 +28,14 @@ import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
 import { filtraCerca } from '../../lib/cerca'
 import { useCerca } from '../../hooks/useCerca'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
 import { dataCurta, estilEstatAlbara, kg } from '../../lib/albarans'
 import type { AlbaranBandeja } from '../../lib/albarans'
 import BotoIcona from '../../components/BotoIcona'
 import { FilaClicable } from '../../components/FilaClicable'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -37,6 +45,13 @@ import {
 } from '@/components/ui/table'
 
 type Noms = Record<string, string>
+
+/** Los kilos que se enseñan: el mejor dato que haya (validados → confirmados → neto → previstos). */
+const kilosDe = (f: AlbaranBandeja) => f.kg_validados ?? f.kg_confirmados ?? f.kg_neto ?? f.kg_previstos
+/** Los estados en el orden del circuito (ordenar por «Estat» sigue el camino, no el alfabeto). */
+const ORDRE_ESTATS = ['borrador', 'emitido', 'entregado', 'confirmado', 'conciliado', 'anulado', 'rectificado']
+/** El de cada pestaña: no es ninguna columna, así que ninguna flecha sale activa al entrar. */
+const ORDRE_DEFECTE: Ordre = { col: 'defecte', dir: 'asc' }
 
 export default function Albarans() {
   const { t } = useT()
@@ -123,6 +138,18 @@ export default function Albarans() {
     return f.entidad_id ? (entitats[f.entidad_id] ?? '—') : '—'
   }, [productors, entitats])
 
+  // Las columnas que ordenan. La contraparte se lee del nombre que se pinta (las fichas llegan después).
+  const cols = useMemo((): ColOrdre<AlbaranBandeja>[] => [
+    { col: 'numero', tipus: 'text', valor: (f) => f.numero_completo },
+    { col: 'tipus', tipus: 'text', valor: (f) => f.tipo },
+    { col: 'contrapart', tipus: 'text', valor: (f) => { const n = contraparte(f); return n === '—' ? null : n } },
+    { col: 'producte', tipus: 'text', valor: (f) => f.producto },
+    { col: 'kg', tipus: 'nombre', valor: kilosDe },
+    { col: 'estat', tipus: 'nombre', primer: 'asc', valor: (f) => ORDRE_ESTATS.indexOf(f.estado) },
+    { col: 'espera', tipus: 'nombre', valor: (f) => f.dias_esperando },
+  ], [contraparte])
+  const ord = useOrdreTaula({ cols, perDefecte: ORDRE_DEFECTE, url: 'ordre' })
+
   /** ¿Este albarán espera la revisión de una diferencia declarada por la receptora? */
   const teIncidencia = (f: AlbaranBandeja): boolean => {
     if (f.estado === 'conciliado' || f.estado === 'anulado' || f.estado === 'rectificado') return false
@@ -135,17 +162,19 @@ export default function Albarans() {
   const grups = useMemo(() => {
     const tots = filtraCerca(files, q,
       (f) => [f.numero_completo, f.tipo, f.id_excedente, f.producto, f.codigo_lote, contraparte(f)])
+    // Con una columna elegida, todas las pestañas por ella; si no, el orden de cada una.
+    const o = (llista: AlbaranBandeja[]) => ordenaFiles(llista, cols, ord.ordre)
     return {
-      tots,
-      esborranys: tots.filter((f) => f.estado === 'borrador'),
+      tots: o(tots),
+      esborranys: o(tots.filter((f) => f.estado === 'borrador')),
       // Ordenados por espera: quien lleva más días sin contestar es quien bloquea el cierre.
-      pendents: tots
+      pendents: o(tots
         .filter((f) => f.estado === 'entregado')
-        .sort((a, b) => (b.dias_esperando ?? 0) - (a.dias_esperando ?? 0)),
-      perConciliar: tots.filter((f) => f.estado === 'entregado' || f.estado === 'confirmado'),
-      tancats: tots.filter((f) => f.estado === 'conciliado'),
+        .sort((a, b) => (b.dias_esperando ?? 0) - (a.dias_esperando ?? 0))),
+      perConciliar: o(tots.filter((f) => f.estado === 'entregado' || f.estado === 'confirmado')),
+      tancats: o(tots.filter((f) => f.estado === 'conciliado')),
     }
-  }, [files, q, contraparte])
+  }, [files, q, contraparte, cols, ord.ordre])
 
   function taula(llista: AlbaranBandeja[], buitKey: string) {
     if (llista.length === 0) return <p className="text-sm text-muted-foreground">{t(buitKey)}</p>
@@ -157,20 +186,32 @@ export default function Albarans() {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{t('alb.c_number')}</TableHead>
-            <TableHead className="hidden w-16 xl:table-cell">{t('alb.c_type')}</TableHead>
-            <TableHead className="hidden lg:table-cell">{t('alb.c_counterpart')}</TableHead>
-            <TableHead className="hidden xl:table-cell">{t('alb.c_product')}</TableHead>
-            <TableHead className="hidden w-20 sm:table-cell">{t('alb.c_kg')}</TableHead>
-            <TableHead className="w-24 sm:w-32">{t('alb.c_status')}</TableHead>
-            <TableHead className="hidden w-24 lg:table-cell">{t('alb.c_waiting')}</TableHead>
+            <CapOrdenable col="numero" ordre={ord.ordre} onAlterna={ord.alterna}>{t('alb.c_number')}</CapOrdenable>
+            <CapOrdenable col="tipus" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-20 xl:table-cell">
+              {t('alb.c_type')}
+            </CapOrdenable>
+            <CapOrdenable col="contrapart" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden lg:table-cell">
+              {t('alb.c_counterpart')}
+            </CapOrdenable>
+            <CapOrdenable col="producte" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden xl:table-cell">
+              {t('alb.c_product')}
+            </CapOrdenable>
+            <CapOrdenable col="kg" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-24 sm:table-cell">
+              {t('alb.c_kg')}
+            </CapOrdenable>
+            <CapOrdenable col="estat" ordre={ord.ordre} onAlterna={ord.alterna} className="w-24 sm:w-32">
+              {t('alb.c_status')}
+            </CapOrdenable>
+            <CapOrdenable col="espera" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-28 lg:table-cell">
+              {t('alb.c_waiting')}
+            </CapOrdenable>
             <TableHead className="w-15 md:w-16"><span className="sr-only">{t('doc.c_actions')}</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {llista.map((f) => {
             const ruta = `/equip/albarans/${f.id}`
-            const kilos = kg(f.kg_validados ?? f.kg_confirmados ?? f.kg_neto ?? f.kg_previstos)
+            const kilos = kg(kilosDe(f))
             const espera = f.dias_esperando != null
               ? t('alb.days', { n: f.dias_esperando })
               : dataCurta(f.emitido_at)
@@ -242,24 +283,44 @@ export default function Albarans() {
         <p className="mt-1 text-sm text-muted-foreground">{t('alb.subtitle')}</p>
       </CardHeader>
       <CardContent className="space-y-4">
-        <Input
-          type="search"
-          placeholder={t('alb.search')}
-          value={cerca}
-          onChange={(e) => setCerca(e.target.value)}
-        />
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Input
+            type="search"
+            className="min-w-0 flex-1 basis-64"
+            placeholder={t('alb.search')}
+            aria-label={t('c.search')}
+            value={cerca}
+            onChange={(e) => setCerca(e.target.value)}
+          />
+          {/* Por debajo de `xl` alguna columna no se ve, y su flecha tampoco: el desplegable. */}
+          <SelectorOrdre id="alb-ordre" className="w-full sm:w-72 xl:hidden" ordre={ord.ordre} onCanvi={ord.posa}
+            perDefecte={ORDRE_DEFECTE} cols={[
+              { col: 'numero', etiqueta: t('alb.c_number') },
+              { col: 'tipus', etiqueta: t('alb.c_type') },
+              { col: 'contrapart', etiqueta: t('alb.c_counterpart') },
+              { col: 'producte', etiqueta: t('alb.c_product') },
+              { col: 'kg', etiqueta: t('alb.c_kg') },
+              { col: 'estat', etiqueta: t('alb.c_status') },
+              { col: 'espera', etiqueta: t('alb.c_waiting') },
+            ]} />
+        </div>
         {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
         {error && <p className="text-sm text-destructive">{t('c.load_error')}</p>}
 
         {!carregant && !error && (
-          <Tabs value={tab} onValueChange={(v) => setParams(v === 'tots' ? {} : { tab: v }, { replace: true })}>
+          <Tabs value={tab} onValueChange={(v) => setParams((prev) => {
+            const n = new URLSearchParams(prev)
+            if (v === 'tots') n.delete('tab')
+            else n.set('tab', v)
+            return n
+          }, { replace: true })}>
             {/* La pestaña se lee de la URL (`?tab=esborranys|pendents|conciliar|tancats`): es lo
                 que permite que «Pendent de l'equip» (tablero) y los badges lleven a la cola
                 exacta y no a «Tots». Un valor desconocido cae en «tots». */}
             {/* Cinco etiquetas no caben a 360 px: la lista scrollea sola en vez de empujar
                 la página entera hacia la derecha. */}
-            <div className="-mx-1 overflow-x-auto px-1">
-              <TabsList>
+            <div className="min-w-0 overflow-x-auto pb-1">
+              <TabsList className="w-max">
                 <TabsTrigger value="tots">{t('alb.tab_all', { n: grups.tots.length })}</TabsTrigger>
                 <TabsTrigger value="esborranys">{t('alb.tab_drafts', { n: grups.esborranys.length })}</TabsTrigger>
                 <TabsTrigger value="pendents">{t('alb.tab_waiting', { n: grups.pendents.length })}</TabsTrigger>

@@ -7,6 +7,10 @@
 // (la fecha, la variedad, «ofertante → receptor», la etiqueta de espigolada), como hacía la tabla
 // fija en móvil. La fila entera abre la ficha de la operación (`FilaClicable` + `TitolFila` en el
 // producto, que es la columna obligatoria y da el teclado).
+//
+// FLECHAS EN LA CABECERA (01-12-2026): toda columna visible ordena (`CapOrdenable`, con
+// `aria-sort`). El orden lo hace el SERVIDOR (la tabla va paginada): aquí solo se pinta el vigente
+// y se avisa del clic; la pantalla lo pasa a `sortides_llistat` y vuelve a la página 1.
 
 import type { ReactNode } from 'react'
 import { useT } from '../../lib/i18n'
@@ -16,12 +20,14 @@ import { columna, textProjecteONull, type ClauColumna } from '../../lib/sortides
 import BadgeEspigolada from '../BadgeEspigolada'
 import BadgeRegistrePosteriori from '../BadgeRegistrePosteriori'
 import type { SortidaFila } from '../../types'
+import type { Ordre } from '../../lib/ordreTaula'
+import CapOrdenable from '../taula/CapOrdenable'
 import { FilaClicable, TitolFila } from '../FilaClicable'
 import BadgeEstat from '../proces/BadgeEstat'
 import { cn } from '../../lib/utils'
 import { Badge } from '@/components/ui/badge'
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+  Table, TableBody, TableCell, TableHeader, TableRow,
 } from '@/components/ui/table'
 
 type T = (clau: string, params?: Record<string, string | number>) => string
@@ -34,6 +40,10 @@ interface Props {
   buitKey: string
   onObre: (f: SortidaFila) => void
   carregant?: boolean
+  /** El orden vigente (el del servidor). */
+  ordre: Ordre
+  /** El clic en la flecha de una cabecera. */
+  onAlterna: (col: string) => void
 }
 
 const euros = (v: number | null) => (v === null ? '—' : `${preu(v)} €`)
@@ -97,7 +107,7 @@ function contingut(c: ClauColumna, f: SortidaFila, vis: ReadonlySet<ClauColumna>
   }
 }
 
-export default function TaulaSortides({ files, visibles, buitKey, onObre, carregant }: Props) {
+export default function TaulaSortides({ files, visibles, buitKey, onObre, carregant, ordre, onAlterna }: Props) {
   const { t } = useT()
   const vis = new Set(visibles)
   return (
@@ -107,16 +117,16 @@ export default function TaulaSortides({ files, visibles, buitKey, onObre, carreg
           {visibles.map((c) => {
             const col = columna(c)
             return (
-              <TableHead key={c} data-testid="es-th" data-col={c}
-                className={cn('whitespace-normal', col.numerica && 'text-right')}>
+              <CapOrdenable key={c} col={c} ordre={ordre} onAlterna={onAlterna} etiqueta={t(col.etiqueta)}
+                alinea={col.numerica ? 'dreta' : 'centre'} data-testid="es-th" data-col={c} className="whitespace-normal">
                 {/* Los kilos de salida en móvil: la unidad sola (la cabecera larga partía en tres líneas). */}
                 {c === 'kg_sortida' ? (
                   <>
                     <span className="hidden md:inline">{t(col.etiqueta)}</span>
-                    <span className="md:hidden" aria-label={t(col.etiqueta)}>kg</span>
+                    <span className="md:hidden">kg</span>
                   </>
                 ) : t(col.etiqueta)}
-              </TableHead>
+              </CapOrdenable>
             )
           })}
         </TableRow>

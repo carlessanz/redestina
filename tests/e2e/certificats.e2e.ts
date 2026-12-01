@@ -173,6 +173,9 @@ test.describe('certificat de donació d’una oferta', () => {
 
     // A 360 px el diálogo no desborda (ni él ni sus hijos).
     await page.setViewportSize({ width: 360, height: 780 })
+    // Espera a que acabe la animación de apertura: a media animación el diálogo aún tiene el
+    // ancho de la ventana anterior (y escala 0,96) y la geometría da un desborde que no existe.
+    await expect.poll(() => dlg.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
     // Por geometría, no por `scrollWidth`: el contenido del diálogo hace scroll y un hijo
     // que lo ensancha no se ve desbordando él mismo.
     const desborda = await dlg.evaluate((el) => [el, ...el.querySelectorAll('*')]

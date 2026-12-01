@@ -3,12 +3,16 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  CLAUS_PAS_LLISTAT, ESTATS_ACTIUS, ESTATS_HISTORIC, ORDRE_PER_DEFECTE, filtreCercaHistoric, filtreModalitatHistoric,
-  kgDeLaFila, kgPerOferta, limitsDies, llegeixOrdre,
-  llegeixPestanya, nombrePagines, nomOfertant, ordenaPerData, pasDeLaFila, patroIlike, rangPagina, resumPerOferta, textPagina,
-  tipusOperacioDe, vencudaSenseResoldre,
-  type CanalLlistat, type OfertaLlistat,
+  CLAUS_PAS_LLISTAT, CLAU_FILTRES_HISTORIC, CLAU_FILTRES_OFERTES, COLS_HISTORIC, DEF_HISTORIC, DEF_OFERTES,
+  EQUIVALENCIES_ORDRE_HISTORIC, ESTATS_ACTIUS, ESTATS_HISTORIC, ETIQUETA_COL_OFERTES, ETIQUETA_DIM_OFERTES,
+  ORDRE_HISTORIC_PER_DEFECTE, ORDRE_PER_DEFECTE, colsOfertes, defExportOfertes, kgDeLaFila, kgPerOferta,
+  llegeixFacetesHistoric, llegeixHistoric, llegeixPestanya, nombrePagines, nomOfertant, pasDeLaFila, progresDe,
+  rangPagina, resumPerOferta, senseNulsTancats, textPagina, textValorOferta, tipusOperacioDe, vencudaSenseResoldre,
+  type CanalLlistat, type FilaOfertaLlistat, type OfertaLlistat,
 } from '../src/lib/llistatOfertes'
+import { clauDesatV1, inicial, normalitza } from '../src/lib/filtresDef'
+import { llegeixOrdreUrl, ordenaFiles } from '../src/lib/ordreTaula'
+import { calculaFacetes } from '../src/lib/facetesClient'
 import { DICTS } from '../src/lib/i18n'
 
 const ara = new Date('2026-11-19T10:00:00Z')
@@ -180,39 +184,6 @@ describe('paginación del Històric', () => {
   })
 })
 
-describe('el buscador del Històric', () => {
-  it('sin texto, nada', () => {
-    expect(patroIlike('   ')).toBeNull()
-    expect(patroIlike('**')).toBeNull()
-    expect(filtreCercaHistoric('')).toBeNull()
-  })
-  it('entre comillas: comas y paréntesis no parten el filtro', () => {
-    expect(patroIlike('a,b(c)')).toBe('"*a,b(c)*"')
-  })
-  it('los comodines de LIKE se buscan tal cual y las comillas se escapan', () => {
-    expect(patroIlike('50%')).toBe('"*50\\\\%*"')
-    expect(patroIlike('a_b')).toBe('"*a\\\\_b*"')
-    expect(patroIlike('x"y')).toBe('"*x\\"y*"')
-    expect(patroIlike('a*b')).toBe('"*ab*"')
-  })
-  it('busca en referencia, producto y variedad', () => {
-    expect(filtreCercaHistoric(' Poma ')).toBe(
-      'id_excedente.ilike."*Poma*",producto.ilike."*Poma*",variedad.ilike."*Poma*"')
-  })
-})
-
-describe('límites del rango de fechas de cierre', () => {
-  it('desde el principio del primer día hasta antes del día siguiente al último (hora local)', () => {
-    const l = limitsDies('2026-11-01', '2026-11-30')
-    expect(l.gte).toBe(new Date(2026, 10, 1).toISOString())
-    expect(l.lt).toBe(new Date(2026, 11, 1).toISOString())
-  })
-  it('sin fechas o con una mal escrita, sin límite', () => {
-    expect(limitsDies('', '')).toEqual({ gte: null, lt: null })
-    expect(limitsDies('ahir', '2026-13-45')).toEqual({ gte: null, lt: null })
-  })
-})
-
 describe('columnas del listado (20-11-2026)', () => {
   it('nomOfertant: empresa, si no persona, si no «—»', () => {
     expect(nomOfertant({ name: 'Anna', empresa: 'Hort del Pla' })).toBe('Hort del Pla')
@@ -236,29 +207,12 @@ describe('columnas del listado (20-11-2026)', () => {
     const k = kgPerOferta([canal({ kg_confirmados: 30 }), canal({ kg_confirmados: 50, estado: 'anulada' })])
     expect(kgDeLaFila(100, k.o1 ?? 0).falten).toBe(70)
   })
-
-  it('ordenaPerData: sentido, huecos al final y desempate estable', () => {
-    const f = [
-      { id: 'b', d: '2026-11-10T10:00:00Z' },
-      { id: 'x', d: null },
-      { id: 'a', d: '2026-11-10T10:00:00Z' },
-      { id: 'c', d: '2026-11-18T10:00:00Z' },
-      { id: 'z', d: '2026-11-01T10:00:00Z' },
-    ]
-    const ids = (r: typeof f) => r.map((o) => o.id)
-    expect(ids(ordenaPerData(f, (o) => o.d, 'recent', (o) => o.id))).toEqual(['c', 'b', 'a', 'z', 'x'])
-    expect(ids(ordenaPerData(f, (o) => o.d, 'antiga', (o) => o.id))).toEqual(['z', 'a', 'b', 'c', 'x'])
-    // A igual fecha el desempate sigue el sentido (orden exactamente inverso). No toca el original.
-    expect(ids(f)).toEqual(['b', 'x', 'a', 'c', 'z'])
-  })
 })
 
 describe('fase 4: orden por disponibilidad, tipus d\'operació y modalidad prevista', () => {
-  it('el orden por defecto es la disponibilidad; lo desconocido, también', () => {
-    expect(ORDRE_PER_DEFECTE).toBe('disponibilitat')
-    expect(llegeixOrdre(null)).toBe('disponibilitat')
-    expect(llegeixOrdre('xx')).toBe('disponibilitat')
-    for (const o of ['disponibilitat', 'disponibilitat_desc', 'recent', 'antiga']) expect(llegeixOrdre(o)).toBe(o)
+  it('el orden por defecto es la disponibilidad ascendente (vencidas arriba); el del Històric, el último cierre', () => {
+    expect(ORDRE_PER_DEFECTE).toEqual({ col: 'disponibilitat', dir: 'asc' })
+    expect(ORDRE_HISTORIC_PER_DEFECTE).toEqual({ col: 'tancada', dir: 'desc' })
   })
 
   it('vencida sin resolver: pasada la fecha y con kilos sin salida', () => {
@@ -275,21 +229,13 @@ describe('fase 4: orden por disponibilidad, tipus d\'operació y modalidad previ
     expect(tipusOperacioDe({ espigolada_id: 'j1' })).toBe('espigolada')
     expect(tipusOperacioDe({})).toBe('excedent')
   })
-
-  it('la modalidad prevista del Històric: lista o la de siempre, y nada que no sea una modalidad', () => {
-    expect(filtreModalitatHistoric('maquila')).toBe('modalitats.cs.{maquila},modalitat.eq.maquila')
-    expect(filtreModalitatHistoric('espigolada')).toBeNull()
-    expect(filtreModalitatHistoric('venda),estado.eq.(cerrada')).toBeNull()
-    expect(filtreModalitatHistoric('')).toBeNull()
-    expect(filtreModalitatHistoric(undefined)).toBeNull()
-  })
 })
 
 describe('claves i18n de las columnas nuevas', () => {
-  const claus = ['off.c_disponibilitat', 'off.c_ofertant', 'off.kg_oferts', 'off.kg_sortida', 'off.ordre_disp_asc',
-    'off.ordre_disp_desc', 'off.disponible_fins', 'off.sense_disponibilitat', 'fl.o_antiga', 'fl.o_disponibilitat',
-    'fl.o_disponibilitat_desc', 'fl.o_tancament_recent', 'fl.o_tancament_antic', 'fl.d_tipus_operacio',
-    'fl.d_modalitat_prevista', 'fl.r_disponibilitat', 'tipop.excedent', 'tipop.espigolada']
+  const claus = ['off.c_disponibilitat', 'off.c_ofertant', 'off.kg_oferts', 'off.kg_sortida',
+    'off.disponible_fins', 'off.sense_disponibilitat', 'fl.d_tipus_operacio',
+    'fl.d_modalitat_prevista', 'fl.r_disponibilitat', 'tipop.excedent', 'tipop.espigolada',
+    ...Object.values(ETIQUETA_DIM_OFERTES), ...Object.values(ETIQUETA_COL_OFERTES)]
   it.each(claus)('%s existe en ca y es', (c) => {
     expect(DICTS.ca[c]).toBeTruthy()
     expect(DICTS.es[c]).toBeTruthy()
@@ -299,5 +245,163 @@ describe('claves i18n de las columnas nuevas', () => {
     expect(DICTS.es['off.kg_sortida']).toMatch(/\{a\}.*\{b\}/)
     expect(DICTS.ca['off.kg_oferts']).toContain('{n}')
     expect(DICTS.es['off.kg_oferts']).toContain('{n}')
+  })
+})
+
+// --- Filtros unificados, orden por columnas y exportación (01-12-2026) ----------------------
+
+/** Una fila mínima del listado (solo lo que miran filtros, orden y exportación). */
+function fila(p: Partial<FilaOfertaLlistat> = {}): FilaOfertaLlistat {
+  return {
+    id: 'o1', id_excedente: 'E-261201-ABC-XYZ-1', estado: 'publicada', producto: 'Pera', variedad: null,
+    kg_total: 100, disponible_hasta: '2026-12-31', created_at: '2026-11-01T10:00:00Z', tancada_at: null,
+    modalitat: 'donacio', modalitats: ['donacio'], comarca: 'Garraf', productor_id: null, productores: null,
+    tipus_operacio: 'excedent', origen: null,
+    ...p,
+  } as unknown as FilaOfertaLlistat
+}
+
+const tFals = (k: string, p?: Record<string, string | number>) => (p ? `${k}${JSON.stringify(p)}` : k)
+
+describe('los filtros del listado: definición y migración de lo guardado', () => {
+  it('las claves de lo recordado son las de la barra de antes', () => {
+    expect(CLAU_FILTRES_OFERTES).toBe('equip-ofertes')
+    expect(CLAU_FILTRES_HISTORIC).toBe('equip-ofertes-historic')
+    expect(clauDesatV1(CLAU_FILTRES_OFERTES)).toBe('redestina-filtres:equip-ofertes')
+  })
+
+  it('la versión 1 (un valor por dimensión y desDe/finsA) se lee como listas', () => {
+    const v1 = JSON.stringify({ valors: { comarca: 'Garraf', modalitat: 'venda', tipus_operacio: 'espigolada' }, desDe: '2026-12-01', finsA: '2026-12-31' })
+    expect(inicial(DEF_OFERTES, { v1 })).toEqual({
+      desde: '2026-12-01', hasta: '2026-12-31', modalitat: ['venda'], tipus_operacio: ['espigolada'], comarca: ['Garraf'],
+    })
+    const v1h = JSON.stringify({ valors: { estat: 'cerrada', productor: 'AAAAAAAA-0000-0000-0000-000000000001' }, desDe: '', finsA: '2026-11-30' })
+    expect(inicial(DEF_HISTORIC, { v1: v1h })).toEqual({
+      hasta: '2026-11-30', estat: ['cerrada'], productor: ['aaaaaaaa-0000-0000-0000-000000000001'],
+    })
+  })
+
+  it('el Històric solo manda lo que la RPC conoce y con sus valores', () => {
+    expect(normalitza(DEF_HISTORIC, { estat: ['cerrada', 'publicada'], modalitat: [null, 'maquila', 'x'], xx: ['1'] }))
+      .toEqual({ estat: ['cerrada'], modalitat: [null, 'maquila'] })
+  })
+
+  it('las facetas del navegador: modalidad multivalor y dos comarcas suman', () => {
+    const files = [
+      fila({ id: 'a', comarca: 'Garraf', modalitats: ['donacio', 'venda'] }),
+      fila({ id: 'b', comarca: 'Maresme', modalitats: ['venda'] }),
+      fila({ id: 'c', comarca: 'Osona', modalitats: ['maquila'] }),
+      fila({ id: 'd', comarca: 'Osona', modalitats: ['venda'] }),
+    ]
+    const dc = { dims: [{ clau: 'comarca', valor: (o: FilaOfertaLlistat) => o.comarca }, { clau: 'modalitat', valor: (o: FilaOfertaLlistat) => o.modalitats }] }
+    const r = calculaFacetes(files, dc, DEF_OFERTES, { comarca: ['Garraf', 'Maresme'], modalitat: ['venda'] })
+    expect(r.files.map((f) => f.id)).toEqual(['a', 'b'])
+    expect(r.facetes.modalitat.find((o) => o.valor === 'donacio')?.n).toBe(1)
+    // Cada dimensión cuenta con los demás filtros: «d» (Osona, venta) cuenta en Osona; «c» falla
+    // en las dos (comarca y modalidad) y no cuenta en ninguna.
+    expect(r.facetes.comarca.find((o) => o.valor === 'Osona')?.n).toBe(1)
+    expect(r.facetes.modalitat.find((o) => o.valor === 'maquila')).toBeUndefined()
+  })
+
+  it('«sense valor» no se ofrece en las listas cerradas que no lo admiten', () => {
+    const f = senseNulsTancats(DEF_HISTORIC, {
+      estat: [{ valor: 'cerrada' }, { valor: null }], modalitat: [{ valor: null }], comarca: [{ valor: null }],
+    })
+    expect(f.estat).toEqual([{ valor: 'cerrada' }])
+    expect(f.modalitat).toEqual([{ valor: null }])
+    expect(f.comarca).toEqual([{ valor: null }])
+  })
+
+  it('los textos de las opciones', () => {
+    expect(textValorOferta('modalitat', 'venda', tFals)).toBe('od.mod_venda')
+    expect(textValorOferta('estat', 'cerrada', tFals)).toBe('off.st_closed')
+    expect(textValorOferta('categoria', 'altres', tFals)).toBe('mk.f_other')
+    expect(textValorOferta('productor', 'u1', tFals, 'Hort del Pla')).toBe('Hort del Pla')
+    expect(textValorOferta('comarca', null, tFals)).toBe('pf.sense_valor')
+  })
+})
+
+describe('el orden por columnas', () => {
+  const ara = new Date('2026-11-19T10:00:00Z')
+  const kg: Record<string, number> = { a: 0, b: 100, c: 50 }
+  const cols = colsOfertes({
+    kgDe: (o) => kg[o.id] ?? 0,
+    vencuda: (o) => vencudaSenseResoldre(o, kg[o.id] ?? 0, ara),
+  })
+  const files = [
+    fila({ id: 'a', producto: 'Tomàquet', disponible_hasta: '2026-11-01', estado: 'parcial' }),
+    fila({ id: 'b', producto: 'Albercoc', disponible_hasta: '2026-11-25', estado: 'bloqueada' }),
+    fila({ id: 'c', producto: 'Enciam', disponible_hasta: null, estado: 'publicada' }),
+    fila({ id: 'd', producto: 'Ceba', disponible_hasta: '2026-11-21', estado: 'pendent_validacio', kg_total: 0 }),
+  ]
+  const ids = (r: FilaOfertaLlistat[]) => r.map((f) => f.id)
+
+  it('disponibilidad: la vencida sin resolver arriba, sin fecha al final; al revés, la más lejana', () => {
+    expect(ids(ordenaFiles(files, cols, { col: 'disponibilitat', dir: 'asc' }))).toEqual(['a', 'd', 'b', 'c'])
+    expect(ids(ordenaFiles(files, cols, { col: 'disponibilitat', dir: 'desc' }))).toEqual(['b', 'd', 'a', 'c'])
+  })
+  it('producto en los dos sentidos (sin acentos que molesten)', () => {
+    expect(ids(ordenaFiles(files, cols, { col: 'producte', dir: 'asc' }))).toEqual(['b', 'd', 'c', 'a'])
+    expect(ids(ordenaFiles(files, cols, { col: 'producte', dir: 'desc' }))).toEqual(['a', 'c', 'd', 'b'])
+  })
+  it('progreso: sin kilos ofrecidos, al final; estado por la posición en el proceso', () => {
+    expect(ids(ordenaFiles(files, cols, { col: 'progres', dir: 'desc' }))).toEqual(['b', 'c', 'a', 'd'])
+    expect(ids(ordenaFiles(files, cols, { col: 'estat', dir: 'asc' }))).toEqual(['d', 'c', 'a', 'b'])
+    expect(progresDe(0, 10)).toBeNull()
+    expect(progresDe('200', 50)).toBe(0.25)
+  })
+  it('el Històric entiende los dos órdenes del desplegable viejo', () => {
+    const o = { perDefecte: ORDRE_HISTORIC_PER_DEFECTE, equivalencies: EQUIVALENCIES_ORDRE_HISTORIC }
+    expect(llegeixOrdreUrl('antiga', COLS_HISTORIC, o)).toEqual({ col: 'tancada', dir: 'asc' })
+    expect(llegeixOrdreUrl('recent', COLS_HISTORIC, o)).toEqual({ col: 'tancada', dir: 'desc' })
+    expect(llegeixOrdreUrl('producte.desc', COLS_HISTORIC, o)).toEqual({ col: 'producte', dir: 'desc' })
+    expect(llegeixOrdreUrl('kg_desc', COLS_HISTORIC, o)).toEqual(ORDRE_HISTORIC_PER_DEFECTE)
+  })
+})
+
+describe('la respuesta de la RPC del Històric', () => {
+  it('con valores por defecto si falta algo', () => {
+    expect(llegeixHistoric(null)).toEqual({
+      total: 0, total_sense_filtres: 0, totals: { ofertes: 0, kg_total: 0, kg_canalitzats: 0 }, files: [],
+    })
+    const r = llegeixHistoric({ total: '3', total_sense_filtres: 9, totals: { kg_total: '12.5' }, files: [{ id: 'x' }] })
+    expect(r.total).toBe(3)
+    expect(r.totals.kg_total).toBe(12.5)
+    expect(r.files).toHaveLength(1)
+  })
+  it('las facetas: solo las dimensiones del Històric', () => {
+    const f = llegeixFacetesHistoric({ estat: [{ valor: 'cerrada', etiqueta: 'cerrada', n: '2', kg: 10 }], otra: [] })
+    expect(Object.keys(f).sort()).toEqual(DEF_HISTORIC.dimensions.map((d) => d.clau).sort())
+    expect(f.estat).toEqual([{ valor: 'cerrada', etiqueta: 'cerrada', n: 2, kg: 10 }])
+  })
+})
+
+describe('la exportación', () => {
+  it('las columnas pedidas; la fecha de cierre, solo en el Històric', () => {
+    const viu = defExportOfertes(tFals, { pestanya: 'actives', kgDe: () => 25 })
+    expect(viu.columnes.map((c) => c.clau)).toEqual([
+      'referencia', 'producte', 'varietat', 'ofertant', 'comarca', 'kg', 'kg_canalitzats', 'progres', 'modalitats',
+      'tipus_operacio', 'disponibilitat', 'estat',
+    ])
+    expect(viu.nom).toBe('ofertes-actives')
+    const hist = defExportOfertes(tFals, { pestanya: 'historic', kgDe: (o) => Number(o.kg_canalitzats ?? 0) })
+    expect(hist.columnes.map((c) => c.clau)).toContain('tancament')
+    const f = fila({ kg_total: 200, kg_canalitzats: 50, zona: 'Maresme', comarca: null, modalitats: ['donacio', 'venda'] })
+    const valor = (clau: string) => hist.columnes.find((c) => c.clau === clau)!.valor(f)
+    expect(valor('progres')).toBe(25)
+    expect(valor('comarca')).toBe('Maresme')
+    expect(valor('modalitats')).toBe('od.mod_donacio, od.mod_venda')
+    expect(valor('ofertant')).toBeNull()
+  })
+  it('los títulos existen en ca y es', () => {
+    for (const p of ['validar', 'actives', 'esborranys', 'historic'] as const) {
+      const titol = defExportOfertes((k) => k, { pestanya: p, kgDe: () => 0 }).titol
+      expect(DICTS.ca[titol], titol).toBeTruthy()
+      expect(DICTS.es[titol], titol).toBeTruthy()
+    }
+    for (const c of ['off.x_referencia', 'off.x_varietat', 'off.x_kg', 'off.x_kg_canalitzats', 'off.x_progres']) {
+      expect(DICTS.ca[c]).toBeTruthy()
+      expect(DICTS.es[c]).toBeTruthy()
+    }
   })
 })

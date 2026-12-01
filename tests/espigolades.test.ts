@@ -5,12 +5,14 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  ENTRADA_ESPIGOLADA_BUIDA, ERRORS_ESPIGOLADES, ESTATS_FILTRE_ESPIGOLADES, FILTRE_PARTICIPANTS, TOTS_ESTATS_ESPIGOLADA,
-  ambFiltresEspigolades, argsDadesEspigolada, argsFiltresEspigolades, clauErrorEspigolades, clauFiltreParticipants,
-  codiRepetit, entradaBuida, entradaEspigolada, entradesIguals, filtresDeLEspigolada, llegeixFilaEspigolada,
-  llegeixLlistatEspigolades, llegeixParticipants, opcionsEspigolades, opcionsProjecte, rangInvertitEspigolades,
+  CLAU_COL_ESPIGOLADES, CLAU_DIM_ESPIGOLADES, COLS_ORDRE_ESPIGOLADES, DEF_ESPIGOLADES, DIMENSIONS_ESPIGOLADES,
+  ENTRADA_ESPIGOLADA_BUIDA, ERRORS_ESPIGOLADES, ESTATS_ESPIGOLADA_PROCES, FILTRE_PARTICIPANTS,
+  LLINDARS_COLUMNES_ESPIGOLADES, ORDRE_PER_DEFECTE_ESPIGOLADES, TOTS_ESTATS_ESPIGOLADA, nivellColumnesEspigolades, argsDadesEspigolada, clauErrorEspigolades, clauFiltreParticipants,
+  codiRepetit, entradaBuida, entradaEspigolada, entradesIguals, filtresDeLEspigolada, llegeixFacetesEspigolades,
+  llegeixFilaEspigolada, llegeixLlistatEspigolades, llegeixParticipants, opcionsProjecte, ordreServidorEspigolades,
   sortidesVives, textAlbara, textParticipants, textProjecte, usosPerProjecte, validaEspigolada, validaProjecte,
 } from '../src/lib/espigolades'
+import { actius, clauDesatV1, inicial, migraV1, normalitza, aUrl } from '../src/lib/filtresDef'
 import { textError } from '../src/lib/textError'
 import { DICTS } from '../src/lib/i18n'
 import type { ProjecteSubvencio } from '../src/types'
@@ -126,23 +128,70 @@ describe('los rechazos de la base', () => {
 })
 
 describe('la pestaña «Espigolades»', () => {
-  it('los filtros → `p_filtres`: solo lo puesto y válido', () => {
-    expect(argsFiltresEspigolades({ valors: {}, desDe: '', finsA: '', cerca: ' ' })).toEqual({})
-    expect(argsFiltresEspigolades({
-      valors: { projecte: U1, responsable: U2, productor: 'no-uuid', comarca: ' Segarra ', estat: 'cerrada', participants: 'sense' },
-      desDe: '2026-01-01', finsA: '2026-02-30', cerca: ' Carbassa ',
+  it('el panel: la definición normaliza a lo que acepta `espigolades_llistat`', () => {
+    expect(normalitza(DEF_ESPIGOLADES, {
+      projecte: [U1.toUpperCase(), 'no-uuid', null], responsable: [U2], productor: ['x'], comarca: [' Segarra ', null],
+      estat: ['cerrada', 'raro'], participants: ['sense', 'amb', 'altre'], desde: '2026-01-01', hasta: '2026-02-30',
+      cerca: ' Carbassa ', sense_participants: true,
     })).toEqual({
-      projecte: [U1], responsable: [U2], comarca: ['Segarra'], estat: ['cerrada'], sense_participants: true,
-      desde: '2026-01-01', cerca: 'Carbassa',
+      desde: '2026-01-01', cerca: 'Carbassa', projecte: [U1, null], responsable: [U2], comarca: ['Segarra', null],
+      estat: ['cerrada'], participants: ['sense', 'amb'],
     })
-    expect(argsFiltresEspigolades({ valors: { participants: 'amb', estat: 'esborrany' }, desDe: '', finsA: '', cerca: '' }))
-      .toEqual({ sense_participants: false })
+    // Las cerradas no admiten «sense valor».
+    expect(normalitza(DEF_ESPIGOLADES, { estat: [null], participants: [null] })).toEqual({})
+    expect(DEF_ESPIGOLADES.dimensions.map((d) => d.clau)).toEqual([...DIMENSIONS_ESPIGOLADES])
+    expect(DEF_ESPIGOLADES.prefixUrl).toBe('fg_')
   })
-  it('rango invertido y filtros puestos', () => {
-    expect(rangInvertitEspigolades({ desde: '2026-03-01', hasta: '2026-02-01' })).toBe(true)
-    expect(rangInvertitEspigolades({ desde: '2026-01-01' })).toBe(false)
-    expect(ambFiltresEspigolades({})).toBe(false)
-    expect(ambFiltresEspigolades({ cerca: 'x' })).toBe(true)
+  it('lo guardado por la barra de antes (v1, misma clave) se migra sin traducir', () => {
+    expect(clauDesatV1('equip-espigolades')).toBe('redestina-filtres:equip-espigolades')
+    const v1 = JSON.stringify({
+      valors: { projecte: U1, participants: 'sense', estat: 'cerrada', comarca: 'Urgell', raro: 'x' },
+      desDe: '2026-01-01', finsA: '2026-06-30',
+    })
+    expect(migraV1(DEF_ESPIGOLADES, v1)).toEqual({
+      desde: '2026-01-01', hasta: '2026-06-30', projecte: [U1], comarca: ['Urgell'], estat: ['cerrada'], participants: ['sense'],
+    })
+    // La URL (`fg_`) manda sobre lo guardado; los de «Sortides» (`f_`) no le tocan.
+    const url = new URLSearchParams('f_zona=Garraf&fg_participants=amb&fg_comarca=')
+    expect(inicial(DEF_ESPIGOLADES, { url, v1 })).toEqual({ comarca: [null], participants: ['amb'] })
+    expect(aUrl(DEF_ESPIGOLADES, url, { estat: ['publicada'] }).toString()).toBe('f_zona=Garraf&fg_estat=publicada')
+    expect(actius(DEF_ESPIGOLADES, { desde: '2026-01-01', hasta: '2026-02-01', projecte: [U1, U2] })).toBe(3)
+  })
+  it('las facetas, leídas con tolerancia', () => {
+    const f = llegeixFacetesEspigolades({
+      projecte: [{ valor: U1, etiqueta: 'P1 · Nom', n: '3', kg: '120.5', seleccionat: true }, { valor: null, etiqueta: null, n: 2, kg: 0 }, 'raro'],
+      participants: [{ valor: 'sense', etiqueta: 'sense', n: 4 }],
+      desconeguda: [{ valor: 'x', n: 1 }],
+    })
+    expect(f.projecte).toEqual([
+      { valor: U1, etiqueta: 'P1 · Nom', n: 3, kg: 120.5 },
+      { valor: null, etiqueta: null, n: 2, kg: 0 },
+    ])
+    expect(f.participants).toEqual([{ valor: 'sense', etiqueta: 'sense', n: 4, kg: 0 }])
+    expect(f.estat).toEqual([])
+    expect(Object.keys(f)).toEqual([...DIMENSIONS_ESPIGOLADES])
+    expect(llegeixFacetesEspigolades(null).comarca).toEqual([])
+  })
+  it('las columnas que caben: por el ancho del contenedor; sin medir, por la ventana', () => {
+    expect(nivellColumnesEspigolades(0, 2)).toBe(2)
+    expect(nivellColumnesEspigolades(300, 3)).toBe(0)
+    const [a, b, c] = LLINDARS_COLUMNES_ESPIGOLADES
+    expect(nivellColumnesEspigolades(a - 1, 0)).toBe(0)
+    expect(nivellColumnesEspigolades(a, 0)).toBe(1)
+    expect(nivellColumnesEspigolades(b, 0)).toBe(2)
+    expect(nivellColumnesEspigolades(c, 0)).toBe(3)
+    expect(nivellColumnesEspigolades(5000, 0)).toBe(3)
+  })
+  it('el orden: las columnas de la RPC, y el de siempre va como null', () => {
+    expect(COLS_ORDRE_ESPIGOLADES.map((c) => c.col))
+      .toEqual(['data', 'producte', 'productor', 'lloc', 'kg', 'projecte', 'participants', 'responsable', 'estat'])
+    expect(ordreServidorEspigolades(ORDRE_PER_DEFECTE_ESPIGOLADES)).toBeNull()
+    expect(ordreServidorEspigolades({ col: 'data', dir: 'asc' })).toBe('data_asc')
+    expect(ordreServidorEspigolades({ col: 'kg', dir: 'desc' })).toBe('kg_desc')
+    for (const c of COLS_ORDRE_ESPIGOLADES) expect(DICTS.es[CLAU_COL_ESPIGOLADES[c.col]]).toBeDefined()
+    for (const d of DIMENSIONS_ESPIGOLADES) expect(DICTS.es[CLAU_DIM_ESPIGOLADES[d]]).toBeDefined()
+    expect(ESTATS_ESPIGOLADA_PROCES).toHaveLength(TOTS_ESTATS_ESPIGOLADA.length)
+    expect([...ESTATS_ESPIGOLADA_PROCES].sort()).toEqual([...TOTS_ESTATS_ESPIGOLADA].sort())
   })
   it('una espigolada concreta: en cualquier estado, por productor e identificador', () => {
     expect(filtresDeLEspigolada({ productor_id: U1, id_excedente: 'E-1' }))
@@ -150,7 +199,6 @@ describe('la pestaña «Espigolades»', () => {
   })
   it('cada estado del filtro y de «participants» tiene su texto', () => {
     for (const v of FILTRE_PARTICIPANTS) expect(DICTS.es[clauFiltreParticipants(v)]).toBeDefined()
-    expect(ESTATS_FILTRE_ESPIGOLADES).not.toContain('esborrany')
   })
   it('lee el listado con tolerancia (numeric como texto, salidas y jornada heredada)', () => {
     const p = llegeixLlistatEspigolades({
@@ -188,12 +236,5 @@ describe('la pestaña «Espigolades»', () => {
     expect(textAlbara(f.sortides[0].albara_ent!, (x) => `${x} (esborrany)`)).toBe('ENT-1')
     expect(textAlbara({ id: 'x', tipo: 'REC', numero: null, estado: 'borrador' }, (x) => `${x} (esborrany)`)).toBe('REC (esborrany)')
     expect(llegeixFilaEspigolada(null)).toBeNull()
-  })
-  it('las opciones de productor y comarca: lo que da resultado, por orden', () => {
-    const f = (productor_id: string, productor_nom: string, comarca: string | null) =>
-      llegeixFilaEspigolada({ excedente_id: `${productor_id}-${comarca}`, productor_id, productor_nom, comarca })!
-    const o = opcionsEspigolades([f(U2, 'Zeta', 'Urgell'), f(U1, 'Alfa', 'Segarra'), f(U1, 'Alfa', null)])
-    expect(o.productors.ids).toEqual([U1, U2])
-    expect(o.comarques).toEqual(['Segarra', 'Urgell'])
   })
 })

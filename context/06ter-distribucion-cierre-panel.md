@@ -507,6 +507,9 @@ col·laboració**, uno por papel: `col_productor` y `col_receptor` (series `CONV
 
 ### Revisión del cliente del 08-10-2026 — fase 6: filtros y orden comunes en los listados (11-10-2026)
 
+> ⚠️ **Historia.** `BarraFiltres`, `useFiltresLlistat` y los filtros de `lib/filtres.ts` se **retiraron el 01-12-2026**
+> (los sustituye el panel unificado, sección «Filtros unificados» al final). De aquí sigue vigente `ordenaPerDisponibilitat`.
+
 Sin migración. Una misma lógica de filtros en todos los listados:
 
 - **`src/lib/filtres.ts`** (puro, con prueba): un listado declara sus dimensiones (`Dimensio`:
@@ -3134,3 +3137,59 @@ La pestaña de salidas deja `entrades_sortides`/`_resum` (API heredada, deuda 22
   `{linia, producto}` y marca la tarjeta), `clauErrorOperacioMultiple`. Claves `opm.*`.
 - E2E `tests/e2e/operacio-multiple.e2e.ts` (tres productos, dos entidades, un error de línea) y `operacio-realitzada.e2e.ts`
   (busca un día libre hacia atrás para no caer en un periodo certificado del clon; el buscador de sortides es `pf-cerca`).
+
+## Filtros unificados, orden por columna y exportación de lo filtrado (01-12-2026)
+
+Pedido por Carles: el panel de filtros de Entrades i sortides en **todas** las pantallas que filtran, **plegado por
+defecto** con «Filtres (n)», **flechas en la cabecera** de todas las tablas de listado y **Excel/PDF de solo lo que se ve**
+con el aviso «S'exportaran N files amb els filtres actuals». Migraciones `20270627100000…100400` (`context/04bis`).
+
+**Las piezas** (todas con prueba salvo los componentes):
+- `lib/filtresDef.ts`: `DefinicioFiltres` por pantalla (**constante de módulo**): dimensiones `oberta`·`tancada`·`uuid`,
+  rangos (por defecto `periode` desde/hasta; Interaccions lleva dos), `cerca`, `perDefecte`, `prefixUrl`, `urlAlias`
+  (`?rol=` de Entitats con `fusiona`) y `v1` (traducción de lo guardado por la barra vieja). Precedencia al entrar: **URL >
+  guardado v2 > guardado v1 migrado > `perDefecte`**; al guardar la v2 se borra la v1 (si no, «Neteja-ho tot» la resucitaba).
+  Lo de `perDefecte` cuenta como filtro y sale como chip; «Neteja-ho tot» deja `{}` y al volver a entrar reaparece.
+  `lib/filtresMultiples.ts` es ahora solo la ligadura de Sortides (`DEF_SORTIDES`).
+- `lib/facetesClient.ts` (`calculaFacetes`): la semántica del servidor en el navegador (una fila cuenta para d si solo
+  falla d; lo marcado sale con 0; búsqueda sin acentos). `lib/facetes.ts`, `lib/seccionsFiltres.ts` (`seccionsDe`,
+  `periodeDe`, `partsXip`).
+- `hooks/useFiltresMultiples(clau | null, def, { url })` (recarga al cambiar de organización), `hooks/usePanellFiltres`
+  (**plegado por defecto**, clave `redestina-panell-filtres:<id>:v2`, solo `'desplegat'` lo abre), `hooks/useLlistatServidor`
+  (página atada a filtros + orden, facetas con espera de 250 ms, respuestas viejas descartadas).
+- `components/filtres/LlistatAmbFiltres.tsx`: barra con **buscador siempre visible**, «Filtres (n)» y el hueco `eines`
+  (exportar, columnas, «Ordena»); chips y «Mostrant n de m» (`pf-recompte`); panel lateral desde `lg` u hoja (`mode='fulla'`
+  siempre hoja: Missatgeria). Testids `pf-*` (lista en `tests/e2e/ajuda.ts`: `obreFiltres`, `marcaFiltre`, `ordenaPer`…).
+- **Orden**: `lib/ordreTaula.ts` (`ordenaFiles` estable, nulos al final; `llegeixOrdreUrl` con equivalencias de los valores
+  viejos de `?ordre=`; `aParamServidor` → `<col>_<dir>`), `hooks/useOrdreTaula` (URL opt-in), `components/taula/CapOrdenable`
+  (`aria-sort`, testid `ordre-<col>`) y `SelectorOrdre` («Ordena», cuando hay columnas escondidas). Un orden por defecto que
+  no es una columna se expresa como `{col:'defecte'}`: la tabla sale como antes y ninguna flecha marcada.
+- **Exportación**: `lib/exportLlistat.ts` (`DefExport`, `blobExcelLlistat` con hoja «Filtres», `carregaTot` que pagina todo
+  lo filtrado y devuelve null si falla o pasa del tope: nunca un fichero con menos filas de las anunciadas), `lib/pdfLlistat.ts`
+  (A4 apaisado, pdf-lib **en chunk aparte**, ~180 KB gzip, solo al pulsar PDF; Helvetica + `lib/winAnsi.ts`; cabecera de tabla
+  repetida, fila indivisible, «Pàgina X de Y»; tope 5.000 filas → remite al Excel) y `components/exporta/BotonsExporta.tsx`
+  (aviso `exp-avis` siempre visible; `usIntern` pide confirmación).
+- 🔴 **Columnas por ancho del CONTENEDOR** (`@container` + `hidden @sm:table-cell`/`@xl:`/`@4xl:`, o `useAmpleElement`):
+  con el panel abierto las tablas que escondían por ancho de ventana desbordaban (deuda 235 para lo que no cabe).
+
+**Por pantalla** (clave de localStorage = la de antes; URL = filtros en la URL):
+
+| Pantalla | Filtros | Por defecto | Orden | Exportación |
+|---|---|---|---|---|
+| Ofertes (vivas) | cliente; estat y ofertant nuevos; sin URL | — | Disponibilitat, vencidas arriba (`?ordre=`) | Excel+PDF |
+| Ofertes › Històric | `ofertes_historic_*` (sin el tope de 1.000) | — | `tancada.desc` (`?ordre_h=`; `recent`/`antiga`) | Excel+PDF |
+| Entrades i sortides | servidor, `f_` | — | servidor (`?ordre=`, valores viejos) | Excel de 5 hojas + PDF con las columnas elegidas |
+| Envasos | `envasos_*`, `fe_` | estat pendent+parcial | servidor (`fe_ordre`) | Excel+PDF |
+| Espigolades | `espigolades_*`, `fg_`; `participants[]` | — | servidor (`fg_ordre`) | Excel (3 hojas) + PDF |
+| Interaccions | `interaccions_filtrades`/`_facetes`, `f_`; dos rangos; «Vençut» propio | — | por vista (`?ordre=`) | **«ÚS INTERN»** + confirmación |
+| Entitats | cliente; `?rol=` alias | estat actiu | `nom.asc` (`?ordre=`) | Excel-plantilla (lo visible, en orden) + PDF |
+| Mercat · Històric receptor · Ofertes productor | cliente, por organización (Mercat con URL) | — | el de siempre (tarjetas, sin flechas) | — |
+| Convenis · Campanya · Diagnòstics · Documents › Signatures | cliente | Signatures: «Rebudes, per tancar» | memoria | — |
+| Preus · Càrregues · Catàleg | cliente (año/mes de Preus siguen como selectores) | — | memoria | — |
+| Missatgeria | cliente, siempre hoja | — | el de siempre | — |
+| Albarans · Canalització · Plans · Projectes · Tancament | — (solo flechas) | — | `?ordre=` | — |
+
+Decisiones: Signatures nace en «Rebudes, per tancar» (lo que enseñaba la pestaña), no en «pendent» como decía el plan;
+Interaccions se exporta con la marca y es la única excepción a la regla de las notas internas (§8); el Excel de Entitats
+sigue siendo la plantilla del importador (exportar → reimportar = `sense_canvis`). Retirados `BarraFiltres`,
+`useFiltresLlistat` y los filtros de `lib/filtres.ts` (queda `ordenaPerDisponibilitat`). Deuda abierta: 234-238.

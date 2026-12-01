@@ -31,7 +31,7 @@ import { join } from 'node:path'
 import { strFromU8, unzipSync } from 'fflate' // la usa write-excel-file por dentro
 import readXlsxFile from 'read-excel-file/node'
 import writeXlsxFile from 'write-excel-file/node'
-import { entra, motiuSaltClon, sql, sqlCom, tria } from './ajuda'
+import { entra, marcaFiltre, motiuSaltClon, sql, sqlCom, tria } from './ajuda'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -297,8 +297,11 @@ test('B3: la Dinamitzadora exporta les files visibles amb el format de la planti
   await expect(page.getByTestId('el-importa')).toHaveCount(0)
   // Las cuatro de esta pasada (las importadas nacen «Potencial»).
   await page.getByRole('searchbox').fill('TEST-IMP')
-  await tria(page.locator('#ent-estat'), 'potencial')
+  await marcaFiltre(page, 'estat', 'actiu')
+  await marcaFiltre(page, 'estat', 'potencial')
   await expect(page.getByTestId('entitat-fila')).toHaveCount(4)
+  // El aviso dice cuántas saldrán antes de pulsar: solo las filtradas.
+  await expect(page.getByTestId('exp-avis')).toHaveText(/S’exportaran 4 files amb els filtres actuals|Se exportarán 4 filas con los filtros actuales/)
   const [baixada] = await Promise.all([page.waitForEvent('download'), page.getByTestId('el-exporta').click()])
   expect(baixada.suggestedFilename()).toMatch(/^entitats-\d{4}-\d{2}-\d{2}\.xlsx$/)
   exportat = join(dir, `exportacio-${marca}.xlsx`)

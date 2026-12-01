@@ -7,10 +7,15 @@
 //   · Previsions: Disponibilitat · Entitat · Producte · Quantitat (kg) · Ubicació
 //
 // El criterio de las tablas (AGENTS.md §2): sin scroll horizontal. En móvil quedan dos o tres
-// columnas y lo demás baja a la celda principal como línea secundaria; las otras aparecen desde
-// `md`/`lg`. La fila entera lleva a la ficha de la entidad, en «Gestió interna», que es donde vive
-// su hilo (`FilaClicable` + `TitolFila` en el nombre, que da el teclado). La casilla «Fet» es un
+// columnas y lo demás baja a la celda principal como línea secundaria; las otras aparecen según
+// el ancho del contenedor (`@sm`/`@xl`, no el de la ventana: el panel de filtros abierto lo
+// come). La fila entera lleva a la ficha de la entidad, en «Gestió interna», que es donde vive su
+// hilo (`FilaClicable` + `TitolFila` en el nombre, que da el teclado). La casilla «Fet» es un
 // control: no abre la fila, abre el diálogo del resultado.
+//
+// FILTROS UNIFICADOS (01-12-2026): las cabeceras de las columnas que la RPC sabe ordenar
+// (`COLS_ORDRE_INTERACCIONS`, distintas en cada vista) llevan su flecha (`CapOrdenable`); el
+// orden lo hace el servidor (`p_ordre`), la tabla solo lo enseña y avisa del clic.
 
 import { useNavigate } from 'react-router'
 import { Building2 } from 'lucide-react'
@@ -18,13 +23,15 @@ import { useT } from '../../lib/i18n'
 import { dataCurta, kg } from '../../lib/format'
 import { textDia } from '../../lib/sortides'
 import {
-  classeEstatSeguiment, clauEstatSeguiment, clauTipus, rutaFitxaInteraccions,
+  AMPLE_SM, AMPLE_XL, classeEstatSeguiment, clauEstatSeguiment, clauTipus, rutaFitxaInteraccions,
 } from '../../lib/interaccions'
 import type { FilaInteraccio, VistaInteraccions } from '../../types'
-import { usePuntTall } from '../../hooks/usePuntTall'
+import type { Ordre } from '../../lib/ordreTaula'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
 import { FilaClicable, TitolFila } from '../FilaClicable'
 import { Casella } from '../Casella'
 import BotoIcona from '../BotoIcona'
+import CapOrdenable from '../taula/CapOrdenable'
 import { Badge } from '@/components/ui/badge'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -38,22 +45,29 @@ interface Props {
   /** «Fet» en una fila de Pendents: abre el diálogo del resultado. */
   onFet: (f: FilaInteraccio) => void
   carregant?: boolean
+  /** El orden vigente (de la vista que se pinta) y el clic en una cabecera. */
+  ordre: Ordre
+  onAlterna: (col: string) => void
 }
 
 /** El nombre de la entidad (o «—» si la ficha ya no tiene nombre). */
 const nomOrg = (f: FilaInteraccio) => f.organitzacio ?? '—'
 
-export default function TaulaInteraccions({ vista, files, buitKey, onFet, carregant }: Props) {
+export default function TaulaInteraccions({ vista, files, buitKey, onFet, carregant, ordre, onAlterna }: Props) {
   const { t } = useT()
   const navigate = useNavigate()
-  // Las columnas VISIBLES: la fila del mensaje vacío las ocupa todas (§2, `usePuntTall`).
-  const md = usePuntTall('md')
-  const lg = usePuntTall('lg')
+  // Las columnas se esconden por el ancho del CONTENEDOR (`@container`), no de la ventana: el
+  // panel de filtros abierto se come unos 270 px que la ventana no ve. `@sm` (384 px) ≈ la
+  // ventana `md` con el menú lateral; `@xl` (576 px) ≈ la ventana `lg`. La fila del mensaje
+  // vacío ocupa todas las VISIBLES (§2): se cuentan con el ancho medido.
+  const [refCont, ample] = useAmpleElement()
+  const sm = ample >= AMPLE_SM
+  const xl = ample >= AMPLE_XL
   const nCols = vista === 'pendents'
-    ? 3 + (md ? 2 : 0)
+    ? 3 + (sm ? 2 : 0)
     : vista === 'historial'
-      ? 2 + (md ? 2 : 0) + (lg ? 1 : 0)
-      : 3 + (md ? 2 : 0) + (lg ? 1 : 0)
+      ? 2 + (sm ? 2 : 0) + (xl ? 1 : 0)
+      : 3 + (sm ? 2 : 0) + (xl ? 1 : 0)
 
   const buit = (
     <TableRow>
@@ -63,16 +77,18 @@ export default function TaulaInteraccions({ vista, files, buitKey, onFet, carreg
     </TableRow>
   )
   const comu = { 'data-testid': 'int-taula', 'aria-busy': carregant || undefined, className: carregant ? 'opacity-60' : undefined }
+  const ord = { ordre, onAlterna }
 
   if (vista === 'pendents') {
     return (
+      <div ref={refCont} className="@container min-w-0">
       <Table {...comu}>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-24 md:w-28">{t('ixs.c_data_seguiment')}</TableHead>
-            <TableHead>{t('ixs.c_entitat')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('ixs.c_tipus')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('ixs.c_comentari')}</TableHead>
+            <CapOrdenable col="propera_data" {...ord} className="w-24 @sm:w-28">{t('ixs.c_data_seguiment')}</CapOrdenable>
+            <CapOrdenable col="entitat" {...ord}>{t('ixs.c_entitat')}</CapOrdenable>
+            <CapOrdenable col="tipus" {...ord} className="hidden @sm:table-cell">{t('ixs.c_tipus')}</CapOrdenable>
+            <TableHead className="hidden @sm:table-cell">{t('ixs.c_comentari')}</TableHead>
             <TableHead className="w-14 text-center">{t('ixs.c_fet')}</TableHead>
           </TableRow>
         </TableHeader>
@@ -91,11 +107,11 @@ export default function TaulaInteraccions({ vista, files, buitKey, onFet, carreg
               <TableCell className="align-top whitespace-normal">
                 <TitolFila to={rutaFitxaInteraccions(f.organizacion_id)} className="wrap-anywhere">{nomOrg(f)}</TitolFila>
                 {/* Hasta `md`, el próximo paso va aquí. */}
-                <span className="block text-sm wrap-anywhere md:hidden">{f.propera_accio}</span>
+                <span className="block text-sm wrap-anywhere @sm:hidden">{f.propera_accio}</span>
                 {f.responsable_nom && <span className="block text-xs wrap-anywhere text-muted-foreground">{f.responsable_nom}</span>}
               </TableCell>
-              <TableCell className="hidden align-top whitespace-nowrap md:table-cell">{t(clauTipus(f.tipus))}</TableCell>
-              <TableCell className="hidden align-top whitespace-normal md:table-cell">
+              <TableCell className="hidden align-top whitespace-nowrap @sm:table-cell">{t(clauTipus(f.tipus))}</TableCell>
+              <TableCell className="hidden align-top whitespace-normal @sm:table-cell">
                 <span className="wrap-anywhere" data-testid="int-comentari">{f.propera_accio}</span>
                 <span className="block text-xs wrap-anywhere text-muted-foreground line-clamp-2">{f.text}</span>
               </TableCell>
@@ -109,32 +125,34 @@ export default function TaulaInteraccions({ vista, files, buitKey, onFet, carreg
           ))}
         </TableBody>
       </Table>
+      </div>
     )
   }
 
   if (vista === 'historial') {
     return (
+      <div ref={refCont} className="@container min-w-0">
       <Table {...comu}>
         <TableHeader>
           <TableRow>
-            <TableHead className="hidden w-28 md:table-cell">{t('ixs.c_data_interaccio')}</TableHead>
-            <TableHead>{t('ixs.c_entitat')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('ixs.c_tipus')}</TableHead>
+            <CapOrdenable col="data" {...ord} className="hidden w-28 @sm:table-cell">{t('ixs.c_data_interaccio')}</CapOrdenable>
+            <CapOrdenable col="entitat" {...ord}>{t('ixs.c_entitat')}</CapOrdenable>
+            <CapOrdenable col="tipus" {...ord} className="hidden @sm:table-cell">{t('ixs.c_tipus')}</CapOrdenable>
             <TableHead>{t('ixs.c_comentari')}</TableHead>
-            <TableHead className="hidden lg:table-cell">{t('ixs.c_responsable')}</TableHead>
+            <CapOrdenable col="responsable" {...ord} className="hidden @xl:table-cell">{t('ixs.c_responsable')}</CapOrdenable>
           </TableRow>
         </TableHeader>
         <TableBody>
           {files.length === 0 ? buit : files.map((f) => (
             <FilaClicable key={f.id} to={rutaFitxaInteraccions(f.organizacion_id)} data-testid="int-fila" data-id={f.id}>
-              <TableCell className="hidden align-top whitespace-nowrap tabular-nums md:table-cell">{dataCurta(f.data)}</TableCell>
+              <TableCell className="hidden align-top whitespace-nowrap tabular-nums @sm:table-cell">{dataCurta(f.data)}</TableCell>
               <TableCell className="align-top whitespace-normal">
                 <TitolFila to={rutaFitxaInteraccions(f.organizacion_id)} className="wrap-anywhere">{nomOrg(f)}</TitolFila>
-                <span className="block text-xs text-muted-foreground md:hidden">
+                <span className="block text-xs text-muted-foreground @sm:hidden">
                   {[dataCurta(f.data), t(clauTipus(f.tipus))].join(' · ')}
                 </span>
               </TableCell>
-              <TableCell className="hidden align-top whitespace-nowrap md:table-cell">{t(clauTipus(f.tipus))}</TableCell>
+              <TableCell className="hidden align-top whitespace-nowrap @sm:table-cell">{t(clauTipus(f.tipus))}</TableCell>
               <TableCell className="align-top whitespace-normal">
                 <span className="wrap-anywhere whitespace-pre-wrap line-clamp-3" data-testid="int-comentari">{f.text}</span>
                 {f.propera_accio && (
@@ -152,61 +170,63 @@ export default function TaulaInteraccions({ vista, files, buitKey, onFet, carreg
                   </span>
                 )}
                 {f.responsable_nom && (
-                  <span className="mt-1 block text-xs wrap-anywhere text-muted-foreground lg:hidden">{f.responsable_nom}</span>
+                  <span className="mt-1 block text-xs wrap-anywhere text-muted-foreground @xl:hidden">{f.responsable_nom}</span>
                 )}
               </TableCell>
-              <TableCell className="hidden align-top whitespace-normal lg:table-cell">
+              <TableCell className="hidden align-top whitespace-normal @xl:table-cell">
                 <span className="wrap-anywhere">{f.responsable_nom ?? '—'}</span>
               </TableCell>
             </FilaClicable>
           ))}
         </TableBody>
       </Table>
+      </div>
     )
   }
 
   // Previsions
   return (
-    <Table {...comu}>
+    <div ref={refCont} className="@container min-w-0">
+      <Table {...comu}>
       <TableHeader>
         <TableRow>
-          <TableHead className="w-24 md:w-28">
+          <CapOrdenable col="previsio_data" {...ord} etiqueta={t('ixs.c_disponibilitat')} className="w-24 @sm:w-28">
             {/* En móvil, las cabeceras cortas: las largas empujaban los kilos fuera de la tabla. */}
-            <span className="hidden md:inline">{t('ixs.c_disponibilitat')}</span>
-            <span className="md:hidden">{t('ixs.c_data_interaccio')}</span>
-          </TableHead>
-          <TableHead className="hidden md:table-cell">{t('ixs.c_entitat')}</TableHead>
-          <TableHead>{t('ixs.c_producte')}</TableHead>
-          <TableHead className="text-right whitespace-nowrap">
-            <span className="hidden md:inline">{t('ixs.c_quantitat')}</span>
-            <span className="md:hidden" aria-label={t('ixs.c_quantitat')}>kg</span>
-          </TableHead>
-          <TableHead className="hidden lg:table-cell">{t('ixs.c_ubicacio')}</TableHead>
-          <TableHead className="hidden w-12 md:table-cell"><span className="sr-only">{t('ixs.obre_fitxa')}</span></TableHead>
+            <span className="hidden @sm:inline">{t('ixs.c_disponibilitat')}</span>
+            <span className="@sm:hidden">{t('ixs.c_data_interaccio')}</span>
+          </CapOrdenable>
+          <CapOrdenable col="entitat" {...ord} className="hidden @sm:table-cell">{t('ixs.c_entitat')}</CapOrdenable>
+          <CapOrdenable col="producte" {...ord}>{t('ixs.c_producte')}</CapOrdenable>
+          <CapOrdenable col="kg" {...ord} etiqueta={t('ixs.c_quantitat')} alinea="dreta" className="whitespace-nowrap">
+            <span className="hidden @sm:inline">{t('ixs.c_quantitat')}</span>
+            <span className="@sm:hidden">kg</span>
+          </CapOrdenable>
+          <CapOrdenable col="ubicacio" {...ord} className="hidden @xl:table-cell">{t('ixs.c_ubicacio')}</CapOrdenable>
+          <TableHead className="hidden w-12 @sm:table-cell"><span className="sr-only">{t('ixs.obre_fitxa')}</span></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {files.length === 0 ? buit : files.map((f) => (
           <FilaClicable key={f.id} to={rutaFitxaInteraccions(f.organizacion_id)} data-testid="int-fila" data-id={f.id}>
             <TableCell className="align-top whitespace-nowrap tabular-nums">{textDia(f.previsio_data)}</TableCell>
-            <TableCell className="hidden align-top whitespace-normal md:table-cell">
+            <TableCell className="hidden align-top whitespace-normal @sm:table-cell">
               <TitolFila to={rutaFitxaInteraccions(f.organizacion_id)} className="wrap-anywhere">{nomOrg(f)}</TitolFila>
             </TableCell>
             <TableCell className="align-top whitespace-normal">
               <span className="font-medium wrap-anywhere" data-testid="int-producte">{f.previsio_producte}</span>
               {/* Hasta `md`, la entidad (con el enlace del teclado) y el lugar van aquí. */}
-              <span className="block text-sm md:hidden">
+              <span className="block text-sm @sm:hidden">
                 <TitolFila to={rutaFitxaInteraccions(f.organizacion_id)} className="wrap-anywhere">{nomOrg(f)}</TitolFila>
               </span>
               {f.previsio_ubicacio_nom && (
-                <span className="block text-xs wrap-anywhere text-muted-foreground lg:hidden">{f.previsio_ubicacio_nom}</span>
+                <span className="block text-xs wrap-anywhere text-muted-foreground @xl:hidden">{f.previsio_ubicacio_nom}</span>
               )}
             </TableCell>
             <TableCell className="text-right align-top whitespace-nowrap tabular-nums">{kg(f.previsio_kg)}</TableCell>
-            <TableCell className="hidden align-top whitespace-normal lg:table-cell">
+            <TableCell className="hidden align-top whitespace-normal @xl:table-cell">
               <span className="wrap-anywhere">{f.previsio_ubicacio_nom ?? '—'}</span>
             </TableCell>
-            <TableCell className="hidden align-top md:table-cell">
+            <TableCell className="hidden align-top @sm:table-cell">
               {/* Una previsión no crea oferta: lo que se ofrece es ir a la ficha de la entidad. */}
               <BotoIcona icona={Building2} etiqueta={t('ixs.obre_fitxa')} data-testid="int-obre-fitxa"
                 onClick={() => navigate(rutaFitxaInteraccions(f.organizacion_id))} />
@@ -215,5 +235,6 @@ export default function TaulaInteraccions({ vista, files, buitKey, onFet, carreg
         ))}
       </TableBody>
     </Table>
+      </div>
   )
 }

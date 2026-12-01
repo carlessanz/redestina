@@ -1248,6 +1248,69 @@ const SORTIDES_ANALISI_EQUIP: Check[] = [
   { tabla: "sortides_facetes", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { desde: "2026-12-31", hasta: "2026-01-01" } }, descripcion: "un periode al reves es 22023 (autoritza; rang_invertit) (fase 5)" },
 ];
 
+// Sistema de filtros unificado (20270627100000…100400, diciembre de 2026): facetas y orden por
+// columna en los listados paginados en servidor. Todo es lectura y todo es del equipo (`es_intern()`).
+// La prueba de negocio (paridad con lo de hoy, cada columna en los dos sentidos, Σ facetas = total,
+// errores en orden) vive en `scripts/sql/prova-{sortides-ordre,envasos-facetes,espigolades-facetes,
+// interaccions-filtres,ofertes-historic}.sql` con ROLLBACK. Aquí, solo la guarda:
+//   · las internas (`ordre_llistat` y las `*_filtres_norm` / `*_files` de cada listado), 42501 a
+//     toda sesión, también al equipo;
+//   · las RPC nuevas o rehechas ponen la guarda ANTES que la validación: un externo, 42501 aunque
+//     el filtro, la vista o el orden sean inválidos; el equipo, 22023 con argumentos inválidos y
+//     «ejecutada» con un uuid inventado en un filtro (lista vacía, no error);
+//   · `envasos_seguiment` y `espigolades_llistat` ganan `p_ordre` al final (drop + create): la
+//     llamada publicada `{p_filtres, p_limit, p_offset}` sigue resolviendo (ya la cubren
+//     ENVASOS_* y ESPIGOLADES_*), y la nueva con `p_ordre` también.
+const FILTRES_UUID0 = "00000000-0000-0000-0000-000000000000";
+const FILTRES_UNIFICATS_INTERNES: Check[] = [
+  { tabla: "ordre_llistat", op: "rpc", esperado: "denegar", args: { p_ordre: "data_desc", p_columnes: ["data"] }, descripcion: "NO crida la validacio interna de l'ordre (filtres unificats)" },
+  { tabla: "envasos_filtres_norm", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la validacio interna dels filtres d'envasos (filtres unificats)" },
+  { tabla: "envasos_files", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la consulta interna d'envasos amb falla (filtres unificats)" },
+  { tabla: "espigolades_filtres_norm", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la validacio interna dels filtres d'espigolades (filtres unificats)" },
+  { tabla: "espigolades_files", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la consulta interna d'espigolades amb falla (filtres unificats)" },
+  { tabla: "interaccions_filtres_norm", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la validacio interna dels filtres d'interaccions (filtres unificats)" },
+  { tabla: "interaccions_files", op: "rpc", esperado: "denegar", args: { p_vista: "historial", p_filtres: {} }, descripcion: "NO crida la consulta interna d'interaccions amb falla (filtres unificats)" },
+  { tabla: "ofertes_historic_filtres_norm", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la validacio interna dels filtres de l'historic (filtres unificats)" },
+  { tabla: "ofertes_historic_files", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO crida la consulta interna de l'historic amb falla (filtres unificats)" },
+];
+const FILTRES_UNIFICATS_EXTERN: Check[] = [
+  ...FILTRES_UNIFICATS_INTERNES,
+  { tabla: "sortides_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: {}, p_ordre: "valor_cost_desc" }, descripcion: "NO veu les sortides ordenades per columna (es de l'equip) (filtres unificats)" },
+  { tabla: "envasos_seguiment", op: "rpc", esperado: "denegar", args: { p_filtres: {}, p_limit: 25, p_offset: 0, p_ordre: "pendents_desc" }, descripcion: "NO veu el seguiment d'envasos ordenat (firma nova) (filtres unificats)" },
+  { tabla: "envasos_facetes", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu les facetes d'envasos (es de l'equip) (filtres unificats)" },
+  { tabla: "envasos_facetes", op: "rpc", esperado: "denegar", args: { p_filtres: { color: ["verd"] } }, descripcion: "NO veu les facetes d'envasos: 42501 abans de validar (filtres unificats)" },
+  { tabla: "espigolades_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: {}, p_limit: 25, p_offset: 0, p_ordre: "kg_desc" }, descripcion: "NO veu el llistat d'espigolades ordenat (firma nova) (filtres unificats)" },
+  { tabla: "espigolades_facetes", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu les facetes d'espigolades (es de l'equip) (filtres unificats)" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "denegar", args: { p_vista: "historial", p_filtres: {} }, descripcion: "NO veu les interaccions filtrades (notes internes: nomes l'equip) (filtres unificats)" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "denegar", args: { p_vista: "no_existeix", p_filtres: { color: ["verd"] } }, descripcion: "NO veu les interaccions: 42501 abans de validar la vista (filtres unificats)" },
+  { tabla: "interaccions_facetes", op: "rpc", esperado: "denegar", args: { p_vista: "pendents", p_filtres: {} }, descripcion: "NO veu les facetes ni els comptes d'interaccions (filtres unificats)" },
+  { tabla: "ofertes_historic_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu l'historic d'ofertes de tota la base (es de l'equip) (filtres unificats)" },
+  { tabla: "ofertes_historic_llistat", op: "rpc", esperado: "denegar", args: { p_filtres: { color: ["verd"] }, p_ordre: "x" }, descripcion: "NO veu l'historic d'ofertes: 42501 abans de validar (filtres unificats)" },
+  { tabla: "ofertes_historic_facetes", op: "rpc", esperado: "denegar", args: { p_filtres: {} }, descripcion: "NO veu les facetes de l'historic d'ofertes (filtres unificats)" },
+];
+const FILTRES_UNIFICATS_EQUIP: Check[] = [
+  ...FILTRES_UNIFICATS_INTERNES,
+  { tabla: "sortides_llistat", op: "rpc", esperado: "permitir", args: { p_filtres: {}, p_ordre: "valor_cost_desc", p_limit: 50, p_offset: 0 }, descripcion: "veu les sortides ordenades per qualsevol columna (filtres unificats)", requiereFixture: "alguna canalització" },
+  { tabla: "sortides_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: {}, p_ordre: "falla_asc" }, descripcion: "una columna fora de la llista blanca es 22023 (autoritza; ordre_invalid) (filtres unificats)" },
+  { tabla: "envasos_seguiment", op: "rpc", esperado: "permitir", args: { p_filtres: { estat: ["per_retornar"] }, p_limit: 25, p_offset: 0, p_ordre: "pendents_desc" }, descripcion: "veu el seguiment d'envasos ordenat per columna (firma nova) (filtres unificats)", requiereFixture: "alguna entrega d'una oferta amb retorn d'envasos" },
+  { tabla: "envasos_seguiment", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: {}, p_ordre: "color_asc" }, descripcion: "un ordre desconegut es 22023 (autoritza; ordre_invalid) (filtres unificats)" },
+  { tabla: "envasos_facetes", op: "rpc", esperado: "permitir", args: { p_filtres: { entitat: [FILTRES_UUID0] } }, descripcion: "veu les facetes d'envasos, tambe amb un uuid inventat (filtres unificats)", requiereFixture: "alguna entrega d'una oferta amb retorn d'envasos" },
+  { tabla: "envasos_facetes", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { estat: ["perdut"] } }, descripcion: "un estat desconegut es 22023 (autoritza; estat_invalid) (filtres unificats)" },
+  { tabla: "espigolades_llistat", op: "rpc", esperado: "permitir", args: { p_filtres: { participants: ["sense"] }, p_limit: 25, p_offset: 0, p_ordre: "projecte_asc" }, descripcion: "veu el llistat d'espigolades ordenat per columna (firma nova) (filtres unificats)", requiereFixture: "alguna oferta espigolada" },
+  { tabla: "espigolades_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { participants: ["potser"] } }, descripcion: "una opcio de participants desconeguda es 22023 (autoritza; participants_invalid) (filtres unificats)" },
+  { tabla: "espigolades_facetes", op: "rpc", esperado: "permitir", args: { p_filtres: { projecte: [FILTRES_UUID0, null] } }, descripcion: "veu les facetes d'espigolades, tambe amb un uuid inventat (filtres unificats)", requiereFixture: "alguna oferta espigolada" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", args: { p_vista: "pendents", p_filtres: { estat: ["pendent", "vencut"] }, p_ordre: "entitat_asc", p_limit: 25, p_offset: 0 }, descripcion: "veu els seguiments pendents filtrats i ordenats (filtres unificats)", requiereFixture: "alguna nota interna amb proper pas" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", args: { p_vista: "historial", p_filtres: { entitat: [FILTRES_UUID0] } }, descripcion: "un uuid d'organitzacio inventat no es error (llista buida) (filtres unificats)", requiereFixture: "alguna nota interna" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "pendents", p_filtres: {}, p_ordre: "kg_asc" }, descripcion: "una columna d'una altra vista es 22023 (autoritza; ordre_invalid) (filtres unificats)" },
+  { tabla: "interaccions_filtrades", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "historial", p_filtres: { zona: ["Osona"] } }, descripcion: "la clau antiga zona es 22023 (autoritza; filtre_desconegut) (filtres unificats)" },
+  { tabla: "interaccions_facetes", op: "rpc", esperado: "permitir", args: { p_vista: "previsions", p_filtres: {} }, descripcion: "veu les facetes i els comptes de les tres vistes (filtres unificats)", requiereFixture: "alguna nota interna" },
+  { tabla: "interaccions_facetes", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_vista: "no_existeix", p_filtres: {} }, descripcion: "una vista desconeguda es 22023 (autoritza; vista_invalida) (filtres unificats)" },
+  { tabla: "ofertes_historic_llistat", op: "rpc", esperado: "permitir", args: { p_filtres: { estat: ["cerrada"], modalitat: ["donacio"] }, p_ordre: "progres_desc", p_limit: 25, p_offset: 0 }, descripcion: "veu l'historic d'ofertes filtrat i ordenat (filtres unificats)", requiereFixture: "alguna oferta tancada o cancel·lada" },
+  { tabla: "ofertes_historic_llistat", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { estat: ["publicada"] } }, descripcion: "un estat fora de l'historic es 22023 (autoritza; estat_invalid) (filtres unificats)" },
+  { tabla: "ofertes_historic_facetes", op: "rpc", esperado: "permitir", args: { p_filtres: { productor: [FILTRES_UUID0] } }, descripcion: "veu les facetes de l'historic, tambe amb un uuid inventat (filtres unificats)", requiereFixture: "alguna oferta tancada o cancel·lada" },
+  { tabla: "ofertes_historic_facetes", op: "rpc", esperado: "permitir", errorExigit: "22023", args: { p_filtres: { desde: "2026-12-31", hasta: "2026-01-01" } }, descripcion: "un periode al reves es 22023 (autoritza; rang_invertit) (filtres unificats)" },
+];
+
 // «Registrar operació realitzada» con VARIOS productos (20270626100000, feedback 3.6, fase 6). Lo
 // funcional —tres productos agrupados en una disponibilitat, todo o nada con `detail.linia`,
 // fechas, envases, cero avisos— no es de permisos y lo prueba `scripts/sql/prova-operacio-multiple.sql`
@@ -1957,7 +2020,8 @@ const DOCUMENTAL_EXTERN: Check[] = [
   // «Entrades i sortides» analizable (20270625100000, fase 5): ver `SORTIDES_ANALISI_EXTERN`.
   ...SORTIDES_ANALISI_EXTERN,
   // «Registrar operació realitzada» de varios productos (20270626100000, 3.6): ver `OPERACIO_MULTIPLE_EXTERN`.
-  ...OPERACIO_MULTIPLE_EXTERN,
+  ...OPERACIO_MULTIPLE_EXTERN,  // Sistema de filtros unificado (20270627100000…100400): ver `FILTRES_UNIFICATS_EXTERN`.
+  ...FILTRES_UNIFICATS_EXTERN,
 ];
 
 // Lo que CADA rol debe poder hacer. Es la especificación ejecutable de AGENTS.md §4:
@@ -2251,6 +2315,8 @@ const MATRIZ: Record<Cuenta["rol"], Check[]> = {
     ...SORTIDES_ANALISI_EQUIP,
     // «Registrar operació realitzada» de varios productos (20270626100000, 3.6): `pot_aprovar()`.
     ...OPERACIO_MULTIPLE_EQUIP,
+    // Sistema de filtros unificado (20270627100000…100400): de todo el equipo (`es_intern`).
+    ...FILTRES_UNIFICATS_EQUIP,
     {
       tabla: "costes_producto",
       op: "leer",
@@ -2949,6 +3015,8 @@ const MATRIZ: Record<Cuenta["rol"], Check[]> = {
     ...SORTIDES_ANALISI_EQUIP,
     // «Registrar operació realitzada» de varios productos (20270626100000, 3.6): `pot_aprovar()`.
     ...OPERACIO_MULTIPLE_EQUIP,
+    // Sistema de filtros unificado (20270627100000…100400): de todo el equipo (`es_intern`).
+    ...FILTRES_UNIFICATS_EQUIP,
     // --- La via assistida (20270328100200 / 20270328100300 / 20270328100400) ---
     // ⚠️ Los tres «permitir» se llaman con un uuid INEXISTENTE a propósito, igual que los
     //    del ciclo de cierre: lo que se afirma es que la guarda de ROL deja pasar, no que

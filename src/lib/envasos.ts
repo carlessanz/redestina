@@ -6,7 +6,7 @@
 //   · el registro de la recogida (`RegistraRecollida`, la entidad y el modo asistido, y por línea
 //     `DialegRecollidaMultiproducte`): cuántos envases se lleva, cuándo los devolverá y una nota;
 //   · la pestaña «Envasos pendents de retorn» de «Entrades i sortides» (`envasos_seguiment()`):
-//     filtros → argumentos, lectura defensiva de la página, y los formularios de registrar un
+//     lectura defensiva de la página y los formularios de registrar un
 //     retorno, anularlo y corregir los envases de una entrega;
 //   · el alta y la edición de la oferta y «Registrar operació realitzada»: de quién son
 //     (`envasos_propietari`, ofertant · fundacio), con la sugerencia del trigger.
@@ -27,16 +27,8 @@ import { diaValid } from './sortides'
 export const PROPIETARIS_ENVASOS: readonly EnvasosPropietari[] = ['ofertant', 'fundacio']
 export const ESTATS_ENVASOS: readonly EstatEnvasos[] = ['pendent', 'parcial', 'retornat', 'sense_recompte']
 
-/** El filtro de estado de la pestaña: `per_retornar` = pendent + parcial (el de por defecto). */
-export type FiltreEstatEnvasos = 'per_retornar' | EstatEnvasos
-export const ESTATS_FILTRE_ENVASOS: readonly FiltreEstatEnvasos[] = ['per_retornar', ...ESTATS_ENVASOS]
-/** Con lo que abre la pestaña cuando no hay nada recordado: lo que falta por volver. */
-export const FILTRES_ENVASOS_PER_DEFECTE: Record<string, string> = { estat: 'per_retornar' }
-
 /** Las filas de una página (las de «Entrades i sortides»). */
 export const MIDA_PAGINA_ENVASOS = 25
-/** Lo que se pide para sacar las opciones de los filtros (el máximo de la RPC). */
-export const LIMIT_OPCIONS_ENVASOS = 500
 
 /** Los topes de la base (`envasos_invalids`, `observacions_envasos_llargues`, `nota_llarga`, `motiu_llarg`). */
 export const MAX_ENVASOS = 100_000
@@ -52,11 +44,6 @@ const CLAU_ESTAT: Record<EstatEnvasos, string> = {
   parcial: 'env.estat_parcial',
   retornat: 'env.estat_retornat',
   sense_recompte: 'env.estat_sense_recompte',
-}
-
-const CLAU_FILTRE_ESTAT: Record<FiltreEstatEnvasos, string> = {
-  per_retornar: 'env.f_per_retornar',
-  ...CLAU_ESTAT,
 }
 
 /**
@@ -76,18 +63,12 @@ export function esPropietari(v: unknown): v is EnvasosPropietari {
 export function esEstatEnvasos(v: unknown): v is EstatEnvasos {
   return typeof v === 'string' && (ESTATS_ENVASOS as readonly string[]).includes(v)
 }
-export function esFiltreEstat(v: unknown): v is FiltreEstatEnvasos {
-  return typeof v === 'string' && (ESTATS_FILTRE_ENVASOS as readonly string[]).includes(v)
-}
 
 export function clauPropietari(p: string | null | undefined): string {
   return esPropietari(p) ? CLAU_PROPIETARI[p] : 'env.prop_cap'
 }
 export function clauEstatEnvasos(e: string | null | undefined): string {
   return esEstatEnvasos(e) ? CLAU_ESTAT[e] : 'env.estat_sense_recompte'
-}
-export function clauFiltreEstat(e: string): string {
-  return esFiltreEstat(e) ? CLAU_FILTRE_ESTAT[e] : e
 }
 /** El badge del estado; con la fecha prevista pasada (`endarrerit`), en `aviso`. */
 export function classeEstatEnvasos(e: string | null | undefined, endarrerit = false): string {
@@ -287,53 +268,25 @@ export function clauErrorEnvasos(missatge: string | null | undefined, codi: stri
 // La pestaña «Envasos pendents de retorn» (`envasos_seguiment`)
 // ---------------------------------------------------------------------------
 
-/** Los filtros, tal como los pide la RPC (`p_filtres`): solo las claves puestas. */
+/**
+ * Los filtros, tal como los pide la RPC (`p_filtres`): solo las claves puestas. Los construye
+ * `useFiltresMultiples` con `DEF_FILTRES_ENVASOS` (`lib/envasosLlistat.ts`), ya normalizados:
+ * listas sin repetir, uuid válidos y `null` = «sense valor».
+ */
 export interface FiltresEnvasos {
   estat?: EstatEnvasos[]
   propietari?: EnvasosPropietari[]
-  entitat?: string[]
-  ofertant?: string[]
+  entitat?: (string | null)[]
+  ofertant?: (string | null)[]
+  producte?: (string | null)[]
   desde?: string
   hasta?: string
   cerca?: string
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/**
- * La barra de filtros → `p_filtres`. Lo que no vale (un valor viejo del `localStorage`) no llega
- * a la base, que daría `22023`. `per_retornar` = pendent + parcial.
- */
-export function argsFiltresEnvasos(f: {
-  valors: Record<string, string>
-  desDe: string
-  finsA: string
-  cerca: string
-}): FiltresEnvasos {
-  const out: FiltresEnvasos = {}
-  const e = f.valors.estat
-  if (e === 'per_retornar') out.estat = ['pendent', 'parcial']
-  else if (esEstatEnvasos(e)) out.estat = [e]
-  if (esPropietari(f.valors.propietari)) out.propietari = [f.valors.propietari]
-  if (f.valors.entitat && UUID.test(f.valors.entitat)) out.entitat = [f.valors.entitat]
-  if (f.valors.ofertant && UUID.test(f.valors.ofertant)) out.ofertant = [f.valors.ofertant]
-  const desde = diaValid(f.desDe)
-  const hasta = diaValid(f.finsA)
-  if (desde) out.desde = desde
-  if (hasta) out.hasta = hasta
-  const cerca = f.cerca.trim()
-  if (cerca) out.cerca = cerca
-  return out
-}
-
 /** ¿El rango está al revés? La RPC lo rechaza (`rang_invertit`); la pantalla lo dice antes. */
 export function rangInvertitEnvasos(f: FiltresEnvasos): boolean {
   return !!f.desde && !!f.hasta && f.desde > f.hasta
-}
-
-/** ¿Hay algún filtro puesto (contando el buscador)? Decide el texto de la tabla vacía. */
-export function ambFiltresEnvasos(f: FiltresEnvasos): boolean {
-  return Object.keys(f).length > 0
 }
 
 export interface TotalsEnvasos {
@@ -412,28 +365,6 @@ export function llegeixSeguimentEnvasos(v: unknown): PaginaEnvasos {
     files: Array.isArray(o.files)
       ? o.files.map(llegeixFilaEnvasos).filter((f): f is EnvasosSeguimentFila => f !== null)
       : [],
-  }
-}
-
-export interface OpcionsEnvasos {
-  ids: string[]
-  noms: Record<string, string>
-}
-
-/**
- * Las entidades y los ofertantes que aparecen en el seguimiento (sin filtros), para los filtros:
- * solo lo que da resultado, por orden alfabético.
- */
-export function opcionsEnvasos(files: readonly EnvasosSeguimentFila[]): { entitats: OpcionsEnvasos; ofertants: OpcionsEnvasos } {
-  const recull = (parells: [string | null, string | null][]): OpcionsEnvasos => {
-    const noms: Record<string, string> = {}
-    for (const [id, nom] of parells) if (id && !(id in noms)) noms[id] = nom ?? '—'
-    const ids = Object.keys(noms).sort((a, b) => noms[a].localeCompare(noms[b], 'ca'))
-    return { ids, noms }
-  }
-  return {
-    entitats: recull(files.map((f) => [f.entitat_id, f.entitat_nom])),
-    ofertants: recull(files.map((f) => [f.ofertant_id, f.ofertant_nom])),
   }
 }
 

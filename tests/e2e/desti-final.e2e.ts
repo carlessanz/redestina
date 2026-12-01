@@ -17,13 +17,14 @@ test.beforeAll(() => {
   if (motiuSaltClon('productor', 'super_admin')) return
   const productor = productorDe('productor')
   // Origen `asistido`: así no pasa por validación (la oferta ya está «publicada»). Vencida
-  // hace tres días: el job corta en `current_date - 1`, o sea anteayer.
+  // hace tres días: el job corta en `current_date - 1`, o sea anteayer. Y dada de alta hace
+  // cinco: desde `20270622200000` vence el más tardío entre la disponibilidad y el día del alta.
   ofertaId = sql(`insert into excedentes
       (id_excedente, productor_id, producto, variedad, kg_total, estado, origen, modalitat,
-       modalitats, disponible_hasta, observacions, texto_oferta)
+       modalitats, disponible_hasta, observacions, texto_oferta, created_at)
     values ('E-E2E-DESTI-' || floor(extract(epoch from now()))::text, '${productor}', 'Llima',
             null, 150, 'publicada', 'asistido', 'donacio', '{donacio}', current_date - 3,
-            '[E2E] destí final', '[E2E]')
+            '[E2E] destí final', '[E2E]', now() - interval '5 days')
     returning id`).split('\n')[0]
 })
 

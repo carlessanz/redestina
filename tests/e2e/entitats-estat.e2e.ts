@@ -7,7 +7,10 @@
 // deja como estaban al acabar.
 
 import { expect, test } from '@playwright/test'
-import { entidadDe, entra, motiuSaltClon, productorDe, sql, sqlCom, suggerimentsDe, tria } from './ajuda'
+import {
+  entidadDe, entra, marcaFiltre, motiuSaltClon, netejaFiltres, productorDe, sql, sqlCom, suggerimentsDe, tria,
+  xipsActius,
+} from './ajuda'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -202,18 +205,79 @@ test('B1 · doble rol: dos estados independientes en «Estat i papers», y el li
   await expect(page.getByTestId('rols-productor-badge')).toHaveText(/^Potencial$/)
   expect(sql(`select estat_crm from productores where organizacion_id = '${orgDoble}'`)).toBe('potencial')
 
-  // El listado abre con «Estat: Actiu»: la organización no sale hasta pedir su estado.
+  // El listado abre con «Estat: Actiu» (un chip, con el panel plegado): la organización no sale
+  // hasta pedir su estado.
   await page.goto('/equip/entitats')
   await expect(page.getByTestId('entitat-fila').first()).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('pf-panell')).toBeHidden()
+  expect(await xipsActius(page)).toEqual([expect.stringMatching(/^Estat: Actiu|^Estado: Activo/)])
   await page.getByRole('searchbox').fill(nom)
   await expect(page.getByTestId('entitat-fila')).toHaveCount(0)
-  await tria(page.locator('#ent-estat'), 'potencial')
+  await marcaFiltre(page, 'estat', 'actiu')
+  await marcaFiltre(page, 'estat', 'potencial')
   await expect(page.getByTestId('entitat-fila')).toHaveCount(1)
   await expect(page.getByTestId('entitat-fila').getByTestId('entitat-estat')).toHaveText(/^Potencial$/)
-  // Con el papel fijado manda el estado de ese papel: como receptora está Inactiu.
-  await tria(page.locator('#ent-rol'), 'receptor')
+  // Con UN papel marcado manda el estado de ese papel: como receptora está Inactiu.
+  await marcaFiltre(page, 'rol', 'receptor')
   await expect(page.getByTestId('entitat-fila')).toHaveCount(0)
-  await tria(page.locator('#ent-estat'), 'inactiu')
+  await marcaFiltre(page, 'estat', 'inactiu')
   await expect(page.getByTestId('entitat-fila')).toHaveCount(1)
+})
+
+test('Entitats · panel plegado, filtro con chip y recuento, orden por columna en los dos sentidos y PDF de lo filtrado', async ({ page }) => {
+  await entra(page, 'super_admin')
+  await page.goto('/equip/entitats')
+  await expect(page.getByTestId('entitat-fila').first()).toBeVisible({ timeout: 20_000 })
+  // Nace plegado; «Filtres (1)» por el «Actiu» de entrada.
+  await expect(page.getByTestId('pf-panell')).toBeHidden()
+  await expect(page.getByTestId('pf-boto')).toContainText('(1)')
+  const actives = Number(sql(`select count(*) from v_entitats_llistat where estat_crm = 'actiu'`))
+  const total = Number(sql(`select count(*) from v_entitats_llistat`))
+  await expect(page.getByTestId('pf-recompte')).toHaveText(new RegExp(`(Mostrant|Mostrando) ${actives} de ${total}`))
+
+  // Marcar «Receptor»: chip nuevo y el recuento cuadra con la base y con las filas.
+  const receptores = Number(sql(`select count(*) from v_entitats_llistat where es_receptora and entidad_estat_crm = 'actiu'`))
+  await marcaFiltre(page, 'rol', 'receptor')
+  // En escritorio el panel se queda abierto como columna (el botón dice «Amaga els filtres»).
+  await expect(page.getByTestId('pf-xip')).toHaveCount(2)
+  expect(await xipsActius(page)).toContainEqual(expect.stringMatching(/^Rol: Receptor/))
+  await expect(page.getByTestId('pf-recompte')).toHaveText(new RegExp(`(Mostrant|Mostrando) ${receptores} de ${total}`))
+  await expect(page.getByTestId('entitat-fila')).toHaveCount(receptores)
+  await expect(page.getByTestId('exp-avis')).toHaveText(new RegExp(`${receptores}`))
+
+  // Orden: por defecto, por nombre; la flecha lo invierte y vuelve.
+  const th = page.getByTestId('ordre-nom').first().locator('xpath=ancestor::th')
+  await expect(th).toHaveAttribute('aria-sort', 'ascending')
+  const noms = () => page.getByTestId('entitat-fila').locator('td:first-child a').allInnerTexts()
+  const abans = await noms()
+  // Un clic por sentido, esperando el `aria-sort` (la flecha de cualquiera de las dos tablas).
+  await page.getByTestId('ordre-nom').first().click()
+  await expect(th).toHaveAttribute('aria-sort', 'descending')
+  await expect(page).toHaveURL(/ordre=nom\.desc/)
+  const despres = await noms()
+  expect(despres[0]).not.toBe(abans[0])
+  await page.getByTestId('ordre-nom').first().click()
+  await expect(th).toHaveAttribute('aria-sort', 'ascending')
+  await expect(page).not.toHaveURL(/ordre=/)
+  // Otra columna («Conveni»: primero las que los tienen todos). Con el panel abierto las fechas no
+  // caben (se esconden por el ancho del contenedor) y el desplegable «Ordena» las ofrece.
+  await page.getByTestId('ordre-conveni').first().click()
+  await expect(page.getByTestId('ordre-conveni').first().locator('xpath=ancestor::th')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(th).toHaveAttribute('aria-sort', 'none')
+  await expect(page.getByTestId('ordre-activitat').first()).toBeHidden()
+  await expect(page.locator('#ent-ordre')).toBeVisible()
+  await page.getByTestId('ordre-nom').first().click()
+  await expect(th).toHaveAttribute('aria-sort', 'ascending')
+
+  // El PDF de lo filtrado.
+  const [baixada] = await Promise.all([page.waitForEvent('download'), page.getByTestId('exp-pdf').click()])
+  expect(baixada.suggestedFilename()).toMatch(/^entitats-\d{4}-\d{2}-\d{2}\.pdf$/)
+
+  // «Neteja-ho tot» quita también el «Actiu»; al volver a entrar, reaparece.
+  await netejaFiltres(page)
+  await expect(page.getByTestId('pf-recompte')).toHaveText(new RegExp(`(Mostrant|Mostrando) ${total} de ${total}`))
+  await page.reload()
+  await expect(page.getByTestId('pf-xip')).toHaveCount(1)
+  await expect(page.getByTestId('pf-recompte')).toHaveText(new RegExp(`(Mostrant|Mostrando) ${actives} de ${total}`))
 })
 

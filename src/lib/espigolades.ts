@@ -8,8 +8,9 @@
 //   · el catálogo «Projectes i subvencions» (`/equip/projectes`): validar un proyecto;
 //   · el alta y la edición de la oferta (solo el equipo, oferta espigolada): el bloque plegable
 //     «Dades de l'espigolada»;
-//   · la pestaña «Espigolades» de «Entrades i sortides» (`espigolades_llistat()`): filtros →
-//     argumentos y lectura defensiva de la página;
+//   · la pestaña «Espigolades» de «Entrades i sortides» (`espigolades_llistat()` y
+//     `espigolades_facetes()`): la definición del panel de filtros, el orden por columna y la
+//     lectura defensiva de la página y de las facetas (la exportación, en `espigoladesExport.ts`);
 //   · la ficha de la espigolada (`?espigolada=<id>`): el formulario completo.
 //
 // 🔴 La autoridad es la base (`desar_dades_espigolada`, `desar_projecte_subvencio`…): esto solo
@@ -22,7 +23,10 @@ import type {
   AlbaraRef, EspigoladaDades, EspigoladaFila, EspigoladaSortida, EspigoladesFiltres, EspigoladesTotals,
   EstadoExcedente, EstatSortidaEspigolada, Modalitat, ProjecteSubvencio,
 } from '../types'
-import { diaValid } from './sortides'
+import type { DefinicioFiltres } from './filtresDef'
+import type { FacetaOpcioGen, FacetesGen } from './facetes'
+import type { ColOrdre, Ordre } from './ordreTaula'
+import { aParamServidor, mateixOrdre } from './ordreTaula'
 
 // ---------------------------------------------------------------------------
 // Vocabulario y topes (los de la base)
@@ -30,21 +34,15 @@ import { diaValid } from './sortides'
 
 /** Las filas de una página (las de «Entrades i sortides»). */
 export const MIDA_PAGINA_ESPIGOLADES = 25
-/** Lo que se pide para sacar las opciones de los filtros (el máximo de la RPC). */
-export const LIMIT_OPCIONS_ESPIGOLADES = 500
+/** Las filas por petición al exportar (el máximo de la RPC). */
+export const MIDA_EXPORTACIO_ESPIGOLADES = 500
+/** El tope de filas de una exportación (un fichero nunca sale a medias: por encima, error). */
+export const TOPE_EXPORTACIO_ESPIGOLADES = 20_000
 
 export const MAX_CODI_PROJECTE = 40
 export const MAX_NOM_PROJECTE = 200
 export const MAX_OBSERVACIONS_ESPIGOLADA = 400
 export const MAX_PARTICIPANTS = 100_000
-
-/**
- * Los estados de la oferta que ofrece el filtro. Sin filtro la RPC deja fuera `esborrany` y
- * `cancelada`; la cancelada se puede pedir. `esborrany` no (no tiene identificador ni salidas).
- */
-export const ESTATS_FILTRE_ESPIGOLADES: readonly EstadoExcedente[] = [
-  'publicada', 'pendent_validacio', 'parcial', 'bloqueada', 'cerrada', 'no_colocada', 'borrador', 'cancelada',
-]
 
 /** Todos los estados que acepta `espigolades_llistat` (para encontrar una espigolada concreta). */
 export const TOTS_ESTATS_ESPIGOLADA: readonly EstadoExcedente[] = [
@@ -283,6 +281,8 @@ export const ERRORS_ESPIGOLADES: [string, string][] = [
   ['filtre_invalid', 'esp.err_filtre'],
   ['filtre_desconegut', 'esp.err_filtre'],
   ['estat_invalid', 'esp.err_filtre'],
+  ['participants_invalid', 'esp.err_filtre'],
+  ['ordre_invalid', 'esp.err_filtre'],
 ]
 
 /** La clave de un rechazo de las RPC de espigolades, o null si no es suyo. */
@@ -297,43 +297,130 @@ export function clauErrorEspigolades(missatge: string | null | undefined, codi?:
 // La pestaña «Espigolades» (`espigolades_llistat`)
 // ---------------------------------------------------------------------------
 
+// --- Filtros (filtros unificados, 01-12-2026; `espigolades_facetes`, 20270627100200) -----------
+//
+// El panel lateral de facetas sustituye a la barra de desplegables de selección única. Las
+// dimensiones son las mismas claves que ya aceptaba `espigolades_llistat`, ahora con varias
+// opciones; «Participants» pasa a la dimensión cerrada `participants[]` (`sense` · `amb`) en lugar
+// del booleano `sense_participants` (la base acepta los dos, nunca a la vez).
+
+/** Las dimensiones del panel, en su orden. */
+export const DIMENSIONS_ESPIGOLADES = ['projecte', 'responsable', 'productor', 'comarca', 'estat', 'participants'] as const
+export type DimEspigolades = typeof DIMENSIONS_ESPIGOLADES[number]
+
 /**
- * La barra de filtros → `p_filtres`: solo las claves puestas. Lo que no vale (un valor viejo del
- * `localStorage`) no llega a la base, que daría `22023`.
+ * Los estados de la oferta en el orden del proceso (el mismo con el que la base ordena la columna
+ * «Estat»). Sin filtro de estado la RPC deja fuera `esborrany` y `cancelada`, pero la faceta los
+ * cuenta y se pueden marcar.
  */
-export function argsFiltresEspigolades(f: {
-  valors: Record<string, string>
-  desDe: string
-  finsA: string
-  cerca: string
-}): EspigoladesFiltres {
-  const out: EspigoladesFiltres = {}
-  const v = f.valors
-  if (esUuid(v.projecte)) out.projecte = [v.projecte]
-  if (esUuid(v.responsable)) out.responsable = [v.responsable]
-  if (esUuid(v.productor)) out.productor = [v.productor]
-  const comarca = (v.comarca ?? '').trim()
-  if (comarca) out.comarca = [comarca]
-  if (v.estat && (ESTATS_FILTRE_ESPIGOLADES as readonly string[]).includes(v.estat)) out.estat = [v.estat as EstadoExcedente]
-  if (v.participants === 'sense') out.sense_participants = true
-  else if (v.participants === 'amb') out.sense_participants = false
-  const desde = diaValid(f.desDe)
-  const hasta = diaValid(f.finsA)
-  if (desde) out.desde = desde
-  if (hasta) out.hasta = hasta
-  const cerca = f.cerca.trim()
-  if (cerca) out.cerca = cerca
+export const ESTATS_ESPIGOLADA_PROCES: readonly EstadoExcedente[] = [
+  'esborrany', 'borrador', 'pendent_validacio', 'publicada', 'parcial', 'bloqueada', 'no_colocada', 'cerrada', 'cancelada',
+]
+
+/**
+ * La definición del panel. Se recuerda con la MISMA clave que usaba `useFiltresLlistat`
+ * (`equip-espigolades`): la versión 1 guardaba `{valors: {projecte, responsable, productor,
+ * comarca, estat, participants}, desDe, finsA}` con los mismos nombres y valores, así que se migra
+ * sin traducción. En la URL, con su propio prefijo (`fg_`): en la misma ruta conviven los filtros
+ * de «Sortides» (`f_`).
+ */
+export const DEF_ESPIGOLADES: DefinicioFiltres<DimEspigolades> = {
+  dimensions: [
+    { clau: 'projecte', tipus: 'uuid' },
+    { clau: 'responsable', tipus: 'uuid' },
+    { clau: 'productor', tipus: 'uuid' },
+    { clau: 'comarca', tipus: 'oberta' },
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_ESPIGOLADA_PROCES },
+    { clau: 'participants', tipus: 'tancada', valors: FILTRE_PARTICIPANTS },
+  ],
+  prefixUrl: 'fg_',
+}
+
+/** Las facetas de `espigolades_facetes()`, leídas con tolerancia (los `numeric`, como texto). */
+export function llegeixFacetesEspigolades(v: unknown): FacetesGen {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  const out: FacetesGen = {}
+  for (const d of DIMENSIONS_ESPIGOLADES) {
+    const llista = Array.isArray(o[d]) ? (o[d] as unknown[]) : []
+    out[d] = llista.flatMap((x): FacetaOpcioGen[] => {
+      if (!x || typeof x !== 'object') return []
+      const r = x as Record<string, unknown>
+      const valor = r.valor === null || r.valor === undefined ? null : String(r.valor)
+      return [{ valor, etiqueta: text(r.etiqueta), n: num(r.n) ?? 0, kg: num(r.kg) ?? 0 }]
+    })
+  }
   return out
 }
 
-/** ¿El rango está al revés? La RPC lo rechaza (`rang_invertit`); la pantalla lo dice antes. */
-export function rangInvertitEspigolades(f: EspigoladesFiltres): boolean {
-  return !!f.desde && !!f.hasta && f.desde > f.hasta
+// --- Orden por columna (`p_ordre`) ------------------------------------------------------------
+
+/**
+ * Las columnas que ordenan (las de la fila de la espigolada; el desglose de salidas no se ordena).
+ * `col` es el nombre que acepta `espigolades_llistat(p_ordre)`; `valor` solo sirve para ordenar en
+ * cliente (aquí no se usa: ordena el servidor), pero deja la definición completa.
+ */
+export const COLS_ORDRE_ESPIGOLADES: readonly ColOrdre<EspigoladaFila>[] = [
+  { col: 'data', tipus: 'data', valor: (f) => f.data },
+  { col: 'producte', tipus: 'text', valor: (f) => [f.producto, f.variedad].filter(Boolean).join(' ') },
+  { col: 'productor', tipus: 'text', valor: (f) => f.productor_nom },
+  { col: 'lloc', tipus: 'text', valor: (f) => [f.municipi, f.comarca].filter(Boolean).join(' ') },
+  { col: 'kg', tipus: 'nombre', valor: (f) => f.kg_total },
+  { col: 'projecte', tipus: 'text', valor: (f) => textProjecte({ codi: f.projecte_codi, nom: f.projecte_nom }) },
+  { col: 'participants', tipus: 'nombre', valor: (f) => f.participants_totals },
+  { col: 'responsable', tipus: 'text', valor: (f) => f.responsable_nom },
+  // El estado, por su posición en el proceso: el primer clic, del principio al final.
+  { col: 'estat', tipus: 'nombre', primer: 'asc', valor: (f) => ESTATS_ESPIGOLADA_PROCES.indexOf(f.estado) },
+]
+
+/** La etiqueta de cada columna que ordena (literales: los ve `tests/cobertura.test.ts`). */
+export const CLAU_COL_ESPIGOLADES: Readonly<Record<string, string>> = {
+  data: 'esp.c_data',
+  producte: 'esp.c_producte',
+  productor: 'esp.c_productor',
+  lloc: 'esp.c_lloc',
+  kg: 'esp.c_kg',
+  projecte: 'esp.c_projecte',
+  participants: 'esp.c_participants',
+  responsable: 'esp.c_responsable',
+  estat: 'esp.c_estat',
 }
 
-/** ¿Hay algún filtro puesto (contando el buscador)? Decide el texto de la tabla vacía. */
-export function ambFiltresEspigolades(f: EspigoladesFiltres): boolean {
-  return Object.keys(f).length > 0
+/** La etiqueta de cada dimensión del panel (literales). */
+export const CLAU_DIM_ESPIGOLADES: Readonly<Record<DimEspigolades, string>> = {
+  projecte: 'esp.f_projecte',
+  responsable: 'esp.c_responsable',
+  productor: 'esp.c_productor',
+  comarca: 'esp.f_comarca',
+  estat: 'esp.c_estat',
+  participants: 'esp.c_participants',
+}
+
+/**
+ * Cuántas columnas caben en la tabla según el ANCHO DEL CONTENEDOR (no el de la ventana: el panel
+ * de filtros desplegado se come ~270 px que la ventana no ve). Sin scroll horizontal (§2):
+ *   0 → producto, kilos y desglose (el resto, debajo del producto);
+ *   1 → + fecha, proyecto y participantes;
+ *   2 → + productor y estado;
+ *   3 → + lugar y responsable (todas).
+ * `ample` 0 = aún sin medir: se usa el punto de corte de la ventana (`perFinestra`).
+ * Calibrado en el navegador (01-12-2026, con datos del clon): la tabla entera pide ~935 px, sin
+ * lugar ni responsable ~725 y con solo fecha, proyecto y participantes ~555; un margen encima.
+ * Con el panel cerrado se ven las mismas columnas que antes salvo a 1280 px exactos, donde la
+ * tabla entera ya desbordaba 10 px (escondidos por el `overflow-x-auto` de `ui/table`).
+ */
+export const LLINDARS_COLUMNES_ESPIGOLADES = [570, 735, 945] as const
+export type NivellColumnes = 0 | 1 | 2 | 3
+export function nivellColumnesEspigolades(ample: number, perFinestra: NivellColumnes): NivellColumnes {
+  if (ample <= 0) return perFinestra
+  return LLINDARS_COLUMNES_ESPIGOLADES.filter((l) => ample >= l).length as NivellColumnes
+}
+
+/** El orden de hoy: la más reciente arriba. */
+export const ORDRE_PER_DEFECTE_ESPIGOLADES: Ordre = { col: 'data', dir: 'desc' }
+
+/** `p_ordre` de la RPC: null con el orden por defecto (el de siempre, con su desempate exacto). */
+export function ordreServidorEspigolades(o: Ordre): string | null {
+  return mateixOrdre(o, ORDRE_PER_DEFECTE_ESPIGOLADES) ? null : aParamServidor(o)
 }
 
 /** Los filtros que encuentran UNA espigolada concreta (en cualquier estado). */
@@ -464,24 +551,6 @@ export function llegeixLlistatEspigolades(v: unknown): PaginaEspigolades {
       ? o.files.map(llegeixFilaEspigolada).filter((f): f is EspigoladaFila => f !== null)
       : [],
   }
-}
-
-export interface OpcionsLlista {
-  ids: string[]
-  noms: Record<string, string>
-}
-
-/**
- * Los productores y las comarcas que aparecen en el listado sin filtros, para los filtros: solo lo
- * que da resultado, por orden alfabético.
- */
-export function opcionsEspigolades(files: readonly EspigoladaFila[]): { productors: OpcionsLlista; comarques: string[] } {
-  const noms: Record<string, string> = {}
-  for (const f of files) if (f.productor_id && !(f.productor_id in noms)) noms[f.productor_id] = f.productor_nom ?? '—'
-  const ids = Object.keys(noms).sort((a, b) => noms[a].localeCompare(noms[b], 'ca'))
-  const comarques = [...new Set(files.map((f) => f.comarca).filter((c): c is string => !!c))]
-    .sort((a, b) => a.localeCompare(b, 'ca'))
-  return { productors: { ids, noms }, comarques }
 }
 
 /** El número del albarán (ya lleva la serie: «ENT-…»), o el texto del borrador si aún no tiene. */

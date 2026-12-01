@@ -6,11 +6,12 @@
 //
 // Fase 5 del feedback (30-11-2026): los filtros son el panel de casillas (`PanellFiltres`): en
 // escritorio, una columna; en móvil, una hoja que se abre con «Filtres» y se cierra con «Mostra N
-// sortides». Lo que se prueba a fondo del panel, las columnas y el Excel está en
-// `sortides-filtres.e2e.ts`.
+// sortides». Desde los filtros unificados (01-12-2026) el panel NACE PLEGADO y el buscador está
+// siempre a la vista (`pf-cerca`). Lo que se prueba a fondo del panel, las columnas, el orden y la
+// exportación (Excel y PDF) está en `sortides-filtres.e2e.ts`.
 
 import { expect, test, type Page } from '@playwright/test'
-import { entra, motiuSaltClon, tria } from './ajuda'
+import { entra, marcaFiltre, motiuSaltClon, obreFiltres, tancaFiltres, tria } from './ajuda'
 
 test.beforeEach(() => {
   const m = motiuSaltClon('super_admin')
@@ -23,15 +24,6 @@ async function xifra(page: Page, clau: string): Promise<number> {
   return Number(text.replace(/[^\d,]/g, '').replace(',', '.'))
 }
 
-/** Marca una opción del panel de filtros (en móvil, abriendo y cerrando la hoja). */
-async function marca(page: Page, mobil: boolean, dim: string, valor: string): Promise<void> {
-  if (mobil) await page.getByTestId('pf-boto').click()
-  const op = page.locator(`[data-testid="pf-opcio"][data-dim="${dim}"][data-valor="${valor}"]`)
-  await expect(op).toBeVisible({ timeout: 30_000 })
-  await op.click()
-  if (mobil) await page.getByTestId('pf-veure').click()
-}
-
 test('la tabla carga y un filtro de modalidad reduce las filas y la cifra', async ({ page }, info) => {
   await entra(page, 'super_admin')
   await page.goto('/equip/entrades-sortides')
@@ -42,7 +34,8 @@ test('la tabla carga y un filtro de modalidad reduce las filas y la cifra', asyn
   const filesAbans = await files.count()
   expect(filesAbans).toBe(Math.min(25, total))
 
-  await marca(page, info.project.name === 'mobil', 'modalitat', 'venda')
+  // El panel nace plegado: `marcaFiltre` lo despliega (en móvil, abre y cierra la hoja).
+  await marcaFiltre(page, 'modalitat', 'venda')
   await expect.poll(() => xifra(page, 'sortides')).toBeLessThan(total)
   const ambFiltre = await xifra(page, 'sortides')
   await expect(files).toHaveCount(Math.min(25, ambFiltre))
@@ -50,6 +43,7 @@ test('la tabla carga y un filtro de modalidad reduce las filas y la cifra', asyn
   // modalidad (con el panel abierto, a 1280 px, no: las columnas que no caben no se pintan).
   if (info.project.name !== 'mobil' && ambFiltre > 0) {
     await page.getByTestId('pf-boto').click()
+    await expect(page.getByTestId('pf-panell')).toHaveCount(0)
     const cella = files.first().locator('td[data-col="modalitat"]')
     await expect(cella).toBeVisible()
     await expect(cella).toContainText(/Venda|Venta/)
@@ -91,7 +85,7 @@ test('la pestaña Resum agrupa por entidad productora', async ({ page }) => {
   await expect(page.getByTestId('es-grup')).toHaveCount(ofertants)
 })
 
-test('la modalidad ya no ofrece «espigolada»: es un tipus d\'operació, filtro y agrupación', async ({ page }, info) => {
+test('la modalidad ya no ofrece «espigolada»: es un tipus d\'operació, filtro y agrupación', async ({ page }) => {
   await entra(page, 'super_admin')
   // `?tipus=espigolada` fija el filtro al llegar.
   await page.goto('/equip/entrades-sortides?tipus=espigolada')
@@ -105,12 +99,11 @@ test('la modalidad ya no ofrece «espigolada»: es un tipus d\'operació, filtro
   // El enlace de antes pasa a ser el filtro del panel (chip y URL nueva).
   await expect(page).toHaveURL(/f_tipus_operacio=espigolada/)
   await expect(page.getByTestId('pf-xip')).toHaveCount(1)
-  const mobil = info.project.name === 'mobil'
-  if (mobil) await page.getByTestId('pf-boto').click()
+  await obreFiltres(page)
   const opcio = (v: string) => page.locator(`[data-testid="pf-opcio"][data-dim="modalitat"][data-valor="${v}"]`)
   await expect(opcio('donacio')).toHaveCount(1, { timeout: 30_000 })
   await expect(opcio('espigolada')).toHaveCount(0)
-  if (mobil) await page.getByTestId('pf-veure').click()
+  await tancaFiltres(page)
   await page.getByTestId('pf-neteja').click()
   await expect(page.getByTestId('pf-xip')).toHaveCount(0)
 
@@ -122,6 +115,26 @@ test('la modalidad ya no ofrece «espigolada»: es un tipus d\'operació, filtro
   await expect(grups.first()).toBeVisible()
   expect(await grups.count()).toBeLessThanOrEqual(2)
   await expect(page.getByTestId('es-resum').locator('tbody')).toContainText(/Excedent ja collit|Excedente ya cosechado|Espigolada/)
+})
+
+test('ordenar: flechas en la cabecera y, en móvil, el desplegable «Ordena»', async ({ page }, info) => {
+  await entra(page, 'super_admin')
+  await page.goto('/equip/entrades-sortides')
+  await expect(page.getByTestId('es-fila').first()).toBeVisible()
+  const th = (c: string) => page.locator(`[data-testid="es-th"][data-col="${c}"]`)
+  await expect(th('data').or(th('producte')).first()).toBeVisible()
+  if (info.project.name === 'mobil') {
+    // Por debajo de `md`, además de las flechas de las columnas que caben, el desplegable.
+    await tria(page.locator('#es-ordre'), 'producte.asc')
+  } else {
+    await expect(page.locator('#es-ordre')).toBeHidden()
+    await page.getByTestId('ordre-producte').click()
+  }
+  await expect(page).toHaveURL(/ordre=producte\.asc/)
+  await expect(th('producte')).toHaveAttribute('aria-sort', 'ascending')
+  // Sin scroll horizontal con las flechas.
+  const desborda = await page.getByTestId('es-taula').evaluate((t) => t.parentElement!.scrollWidth > t.parentElement!.clientWidth)
+  expect(desborda).toBe(false)
 })
 
 test('«Exporta a Excel» descarga un .xlsx', async ({ page }) => {

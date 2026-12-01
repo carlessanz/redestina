@@ -8,6 +8,7 @@ import {
   filtresDeLaFila, llegeixSeguimentEnvasos, teRetorn,
   type FiltresEnvasos, type PaginaEnvasos,
 } from './envasos'
+import { llegeixFacetesEnvasos, type FacetesEnvasos } from './envasosLlistat'
 
 export type ResultatEnvasos<T> = { ok: true; data: T } | { ok: false; missatge: string; codi: string | null }
 
@@ -82,12 +83,23 @@ export async function carregaEnvasosCanalitzacio(canalizacionId: string): Promis
   }
 }
 
-/** Una página del seguimiento (`envasos_seguiment`). */
+/**
+ * Una página del seguimiento (`envasos_seguiment`), en el orden `ordre` (`<col>_<dir>`; null = el
+ * de hoy, lo pendiente primero: entonces ni se manda y vale también la firma anterior).
+ */
 export function carregaSeguimentEnvasos(
-  filtres: FiltresEnvasos, limit: number, offset: number,
+  filtres: FiltresEnvasos, limit: number, offset: number, ordre: string | null = null,
 ): Promise<ResultatEnvasos<PaginaEnvasos>> {
-  return crida<unknown>('envasos_seguiment', { p_filtres: filtres, p_limit: limit, p_offset: offset })
+  const args: Record<string, unknown> = { p_filtres: filtres, p_limit: limit, p_offset: offset }
+  if (ordre) args.p_ordre = ordre
+  return crida<unknown>('envasos_seguiment', args)
     .then((r) => (r.ok ? { ok: true as const, data: llegeixSeguimentEnvasos(r.data) } : r))
+}
+
+/** Los contadores por opción del panel de filtros (`envasos_facetes`, 20270627100100). */
+export function carregaFacetesEnvasos(filtres: FiltresEnvasos): Promise<ResultatEnvasos<FacetesEnvasos>> {
+  return crida<unknown>('envasos_facetes', { p_filtres: filtres })
+    .then((r) => (r.ok ? { ok: true as const, data: llegeixFacetesEnvasos(r.data) } : r))
 }
 
 /**

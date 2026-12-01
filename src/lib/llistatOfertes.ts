@@ -17,12 +17,25 @@
 //    listado las sumaba, y una oferta con una entrega anulada salía más canalizada de lo que
 //    estaba.
 //
+// FILTROS UNIFICADOS (01-12-2026): aquí viven también las DEFINICIONES de los dos juegos de
+// filtros (`DEF_OFERTES` para las pestañas vivas, en el navegador; `DEF_HISTORIC`, que va tal
+// cual como `p_filtres` a `ofertes_historic_llistat`/`_facetes`), las columnas que ordenan y las
+// de la exportación (`defExportOfertes`). La consulta PostgREST del Històric (con su buscador
+// `.or()`, los límites de días y las opciones con tope de 1.000 filas) se retiró: ahora es la RPC
+// (`lib/ofertesHistoricApi.ts`, migración 20270627100400).
+//
 // Puro y sin red: se prueba desde Vitest (`tests/llistatOfertes.test.ts`).
 
-import type { EstadoAlbaran, EstadoExcedente, Modalitat, TipusOperacio } from '../types'
-import { esModalitat } from './modalitats'
-import { puntOferta, type FetsOferta, type PuntProces } from './procesOferta'
+import type { EstadoAlbaran, EstadoExcedente, Excedente, TipusOperacio } from '../types'
+import { MODALITATS_IDS, modalitatsOferta } from './modalitats'
+import { etiquetaEstatOferta, puntOferta, type FetsOferta, type PuntProces } from './procesOferta'
 import { estatValidacio } from './registreRecollida'
+import { CATEGORIES_PRODUCTE } from './filtresMercat'
+import { ordenaPerDisponibilitat } from './filtres'
+import { clauTipusOperacio } from './sortides'
+import type { DefinicioFiltres } from './filtresDef'
+import type { ColOrdre, DirOrdre, Ordre } from './ordreTaula'
+import type { DefExport } from './exportLlistat'
 
 // --- Pestañas ----------------------------------------------------------------------------
 
@@ -259,21 +272,6 @@ export function kgDeLaFila(total: number | string | null | undefined, canalitzat
   }
 }
 
-/** El sentido de la fecha: `recent` = lo último arriba, `antiga` = lo primero arriba. */
-export type OrdreData = 'recent' | 'antiga'
-
-/**
- * El orden de las pestañas vivas (fase 4): por disponibilidad (por defecto: las vencidas sin
- * resolver arriba y después la que se acaba antes), por disponibilidad al revés, o por alta.
- */
-export type OrdreLlistat = 'disponibilitat' | 'disponibilitat_desc' | OrdreData
-export const ORDRE_PER_DEFECTE: OrdreLlistat = 'disponibilitat'
-export const ORDRES_LLISTAT: readonly OrdreLlistat[] = ['disponibilitat', 'disponibilitat_desc', 'recent', 'antiga']
-
-export function llegeixOrdre(v: string | null | undefined): OrdreLlistat {
-  return (ORDRES_LLISTAT as readonly string[]).includes(v ?? '') ? v as OrdreLlistat : ORDRE_PER_DEFECTE
-}
-
 // --- Tipus d'operació y modalidad prevista (fase 4, 25-11-2026) --------------------------
 
 /**
@@ -288,40 +286,6 @@ export function tipusOperacioDe(o: {
 }): TipusOperacio {
   if (o.tipus_operacio === 'espigolada' || o.tipus_operacio === 'excedent') return o.tipus_operacio
   return o.espigolada_demanada || o.espigolada_id ? 'espigolada' : 'excedent'
-}
-
-/**
- * El filtro de MODALITAT DE SORTIDA PREVISTA del Històric, para un `.or()` de PostgREST: la
- * oferta la tiene entre sus `modalitats` o, si es de antes de la lista, en `modalitat`. `null`
- * con un valor que no es una modalidad (un filtro viejo recordado): sin filtro, nunca un texto
- * libre dentro del `.or()`.
- */
-export function filtreModalitatHistoric(v: string | null | undefined): string | null {
-  if (!esModalitat(v)) return null
-  const m: Modalitat = v
-  return `modalitats.cs.{${m}},modalitat.eq.${m}`
-}
-
-/**
- * Ordena por una fecha ISO. Las filas sin fecha van SIEMPRE al final (no se mezclan con las
- * más antiguas ni con las más recientes) y, a igual fecha, `desempat` decide para que el
- * orden sea estable entre recargas. No toca el original.
- */
-export function ordenaPerData<T>(
-  files: readonly T[],
-  data: (f: T) => string | null | undefined,
-  ordre: OrdreData,
-  desempat: (f: T) => string = () => '',
-): T[] {
-  const sentit = ordre === 'antiga' ? 1 : -1
-  return [...files].sort((a, b) => {
-    const da = data(a) ?? ''
-    const db = data(b) ?? ''
-    if (!da && !db) return 0
-    if (!da) return 1
-    if (!db) return -1
-    return sentit * (da.localeCompare(db) || desempat(a).localeCompare(desempat(b)))
-  })
 }
 
 // --- La frase de la fila ----------------------------------------------------------------
@@ -439,51 +403,280 @@ export function textPagina(pagina: number, nFiles: number, total: number, mida =
   return { a, b: a + nFiles - 1, total }
 }
 
-/**
- * El valor de un `ilike` dentro de un `.or()` de PostgREST, o `null` si no hay nada que buscar.
- *
- * Dos capas de escape, en este orden:
- *   1. LIKE: `\`, `%` y `_` del texto se buscan tal cual (barra delante). El `*`, que
- *      PostgREST traduce a `%`, se quita: no aporta nada a una búsqueda.
- *   2. PostgREST: el valor va ENTRE COMILLAS, así que `,`, `(` y `)` ya no parten el filtro;
- *      dentro de las comillas, `\` y `"` llevan barra.
- * Comprobado contra el clon (19-11-2026): «a,b(c)» y «"x» dan 0 filas sin error, y `\%` busca
- * un `%` literal en vez de casar con todo.
- */
-export function patroIlike(text: string): string | null {
-  const net = text.replace(/\*/g, '').trim()
-  if (!net) return null
-  const like = net.replace(/[\\%_]/g, (c) => `\\${c}`)
-  const cometes = like.replace(/[\\"]/g, (c) => `\\${c}`)
-  return `"*${cometes}*"`
+// --- Filtros (filtros unificados, 01-12-2026) ---------------------------------------------
+//
+// Dos juegos: el de las pestañas vivas (Per validar · Actives · Esborranys), que se calcula en el
+// navegador con `calculaFacetes` sobre las filas ya cargadas, y el del Històric, que va TAL CUAL a
+// la base como `p_filtres` (las claves son las de `ofertes_historic_llistat`). Los dos se recuerdan
+// con la clave de la barra de antes, así que lo guardado en la versión 1 (un valor por dimensión)
+// se migra solo. La URL no los lleva (como antes): la pestaña y el orden sí.
+
+type T = (clau: string, params?: Record<string, string | number>) => string
+
+export const CLAU_FILTRES_OFERTES = 'equip-ofertes'
+export const CLAU_FILTRES_HISTORIC = 'equip-ofertes-historic'
+
+export const TIPUS_OPERACIO: readonly TipusOperacio[] = ['excedent', 'espigolada']
+
+/** Los estados que salen en las pestañas vivas, en el orden del proceso. */
+export const ESTATS_VIUS: readonly EstadoExcedente[] = ['esborrany', ...ESTATS_ACTIUS]
+
+/** Las pestañas vivas (constante de módulo: `useFiltresMultiples` la compara por identidad). */
+export const DEF_OFERTES: DefinicioFiltres = {
+  dimensions: [
+    // Multivalor: una oferta con dos modalidades cuenta en las dos.
+    { clau: 'modalitat', tipus: 'tancada', valors: MODALITATS_IDS, ambNull: true },
+    { clau: 'tipus_operacio', tipus: 'tancada', valors: TIPUS_OPERACIO },
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_VIUS },
+    { clau: 'provincia', tipus: 'oberta' },
+    { clau: 'comarca', tipus: 'oberta' },
+    { clau: 'municipi', tipus: 'oberta' },
+    { clau: 'categoria', tipus: 'tancada', valors: CATEGORIES_PRODUCTE },
+    { clau: 'producte', tipus: 'oberta' },
+    { clau: 'productor', tipus: 'uuid' },
+  ],
+  // La fecha de DISPONIBILIDAD (fase 4); en la versión 1, `desDe`/`finsA` en la raíz.
+  rangs: [{ clau: 'disponibilitat', desde: 'desde', hasta: 'hasta', v1: { desde: 'desDe', hasta: 'finsA', dins: 'arrel' } }],
 }
 
-/** Las columnas en las que busca el Històric. */
-export const CAMPS_CERCA_HISTORIC = ['id_excedente', 'producto', 'variedad'] as const
+/** El Històric: las claves de `ofertes_historic_llistat` (el rango por defecto = día de cierre). */
+export const DEF_HISTORIC: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_HISTORIC },
+    { clau: 'modalitat', tipus: 'tancada', valors: MODALITATS_IDS, ambNull: true },
+    { clau: 'tipus_operacio', tipus: 'tancada', valors: TIPUS_OPERACIO },
+    { clau: 'comarca', tipus: 'oberta' },
+    { clau: 'producte', tipus: 'oberta' },
+    { clau: 'productor', tipus: 'uuid' },
+  ],
+}
 
-/** La expresión completa del `.or()` del buscador, o `null` sin texto. */
-export function filtreCercaHistoric(text: string): string | null {
-  const p = patroIlike(text)
-  if (!p) return null
-  return CAMPS_CERCA_HISTORIC.map((c) => `${c}.ilike.${p}`).join(',')
+/** Las secciones que se abren desplegadas. */
+export const OBERTES_OFERTES: readonly string[] = ['modalitat', 'tipus_operacio', 'estat', 'comarca']
+
+/** El nombre de cada dimensión (literales: los ve `tests/cobertura.test.ts`). */
+export const ETIQUETA_DIM_OFERTES: Readonly<Record<string, string>> = {
+  modalitat: 'fl.d_modalitat_prevista',
+  tipus_operacio: 'fl.d_tipus_operacio',
+  estat: 'fl.d_estat',
+  provincia: 'fl.d_provincia',
+  comarca: 'fl.d_comarca',
+  municipi: 'fl.d_municipi',
+  categoria: 'fl.d_categoria',
+  producte: 'fl.d_producte',
+  productor: 'fl.d_ofertant',
 }
 
 /**
- * Los límites de un rango de días (`aaaa-mm-dd`, inclusivos) en instantes: desde el principio
- * del primer día y hasta ANTES del principio del día siguiente al último, en la hora local de
- * quien mira. Así «fins al 30» incluye lo que se cerró el 30 a las 23:59, y un cierre a las
- * 00:30 en Barcelona (22:30 UTC del día anterior) cae en el día que se ve en pantalla.
+ * El texto de una opción. `etiqueta` es el nombre que da la faceta (el ofertante, en el Històric)
+ * o el que la pantalla sabe por las filas (en las pestañas vivas); sin él, el valor.
  */
-export function limitsDies(desDe: string, finsA: string): { gte: string | null; lt: string | null } {
-  const dia = (s: string): Date | null => {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
-    if (!m) return null
-    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-    // `new Date` desborda en silencio (el 45 de un mes es otro día): eso no es una fecha.
-    return d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]) ? d : null
+export function textValorOferta(dim: string, v: string | null, t: T, etiqueta?: string | null): string {
+  if (v === null) return t('pf.sense_valor')
+  switch (dim) {
+    case 'modalitat': return t(`od.mod_${v}`)
+    case 'tipus_operacio': return t(clauTipusOperacio(v))
+    case 'estat': return t(etiquetaEstatOferta(v as EstadoExcedente).key)
+    case 'categoria': return t(v === 'altres' ? 'mk.f_other' : `pr.o_${v}`)
+    default: return etiqueta || v
   }
-  const ini = dia(desDe)
-  const fi = dia(finsA)
-  if (fi) fi.setDate(fi.getDate() + 1)
-  return { gte: ini ? ini.toISOString() : null, lt: fi ? fi.toISOString() : null }
+}
+
+/** En las listas cerradas sin «sense valor», la opción `null` no se puede marcar: no se ofrece. */
+export function senseNulsTancats<O extends { valor: string | null }>(
+  def: DefinicioFiltres, facetes: Partial<Record<string, readonly O[]>>,
+): Record<string, O[]> {
+  const out: Record<string, O[]> = {}
+  for (const [dim, opcions] of Object.entries(facetes)) {
+    const d = def.dimensions.find((x) => x.clau === dim)
+    const ambNull = d ? (d.ambNull ?? d.tipus !== 'tancada') : true
+    out[dim] = (opcions ?? []).filter((o) => ambNull || o.valor !== null)
+  }
+  return out
+}
+
+// --- La fila y el orden por columnas ------------------------------------------------------
+
+/**
+ * Una oferta del listado: la fila de `excedentes` con su ofertante (el embebido
+ * `productores(name, empresa)`). Las del Històric traen además los kilos canalizados (sin las
+ * anuladas) y la comarca efectiva (`zona`: la de la oferta o, si no, la del ofertante).
+ */
+export type FilaOfertaLlistat = Excedente & {
+  productores?: OfertantLlistat | null
+  kg_canalitzats?: number | string | null
+  zona?: string | null
+}
+
+/** El estado en el orden del proceso (el mismo que la RPC del Històric para `estat_*`). */
+export const ORDRE_ESTATS_OFERTA: readonly EstadoExcedente[] = [
+  'esborrany', 'borrador', 'pendent_validacio', 'publicada', 'parcial', 'bloqueada', 'no_colocada', 'cerrada', 'cancelada',
+]
+
+/** El de siempre en las pestañas vivas: por disponibilidad, con las vencidas sin resolver arriba. */
+export const ORDRE_PER_DEFECTE: Ordre = { col: 'disponibilitat', dir: 'asc' }
+/** El del Històric: lo último que se cerró, arriba. */
+export const ORDRE_HISTORIC_PER_DEFECTE: Ordre = { col: 'tancada', dir: 'desc' }
+/** Los dos sentidos del desplegable viejo del Històric, por si llegan en un enlace (`?ordre_h=recent`). */
+export const EQUIVALENCIES_ORDRE_HISTORIC: Readonly<Record<string, Ordre>> = {
+  recent: { col: 'tancada', dir: 'desc' },
+  antiga: { col: 'tancada', dir: 'asc' },
+}
+
+/** El ofertante para ordenar y exportar (null sin ninguno: va al final, no como «—»). */
+export function ofertantDe(f: { productores?: OfertantLlistat | null }): string | null {
+  const n = nomOfertant(f.productores)
+  return n === '—' ? null : n
+}
+
+/** «Pera · Conference», o null. */
+export function producteDe(f: { producto?: string | null; variedad?: string | null }): string | null {
+  return [f.producto, f.variedad].map((x) => x?.trim()).filter(Boolean).join(' · ') || null
+}
+
+/** La fracción colocada (0-1, sin tope), o null sin kilos ofrecidos: lo mismo que ordena la RPC. */
+export function progresDe(kgTotal: number | string | null | undefined, kgCanalitzats: number): number | null {
+  const t = Number(kgTotal ?? 0)
+  return t > 0 ? Math.max(0, kgCanalitzats) / t : null
+}
+
+/**
+ * Las columnas que ordenan en las pestañas vivas (en el navegador). «Disponibilitat» conserva su
+ * orden propio (`ordenaPerDisponibilitat`): en ascendente, las vencidas sin resolver encabezan la
+ * lista; sin fecha, siempre al final.
+ */
+export function colsOfertes(o: {
+  kgDe: (f: FilaOfertaLlistat) => number
+  vencuda: (f: FilaOfertaLlistat) => boolean
+}): ColOrdre<FilaOfertaLlistat>[] {
+  return [
+    {
+      col: 'disponibilitat', tipus: 'data', primer: 'asc',
+      ordena: (files, dir: DirOrdre) => ordenaPerDisponibilitat(files, () => true, { sentit: dir, vencuda: o.vencuda }),
+    },
+    { col: 'ofertant', tipus: 'text', valor: ofertantDe },
+    { col: 'producte', tipus: 'text', valor: producteDe },
+    { col: 'progres', tipus: 'nombre', valor: (f) => progresDe(f.kg_total, o.kgDe(f)) },
+    { col: 'estat', tipus: 'nombre', primer: 'asc', valor: (f) => ORDRE_ESTATS_OFERTA.indexOf(f.estado) },
+  ]
+}
+
+/** Las columnas del Històric: las ordena la base (`p_ordre = <col>_<dir>`). */
+export const COLS_HISTORIC: readonly ColOrdre<FilaOfertaLlistat>[] = [
+  { col: 'tancada', tipus: 'data' },
+  { col: 'disponibilitat', tipus: 'data', primer: 'asc' },
+  { col: 'ofertant', tipus: 'text' },
+  { col: 'producte', tipus: 'text' },
+  { col: 'progres', tipus: 'nombre' },
+  { col: 'estat', tipus: 'nombre', primer: 'asc' },
+]
+
+/** El nombre de cada columna (literales). */
+export const ETIQUETA_COL_OFERTES: Readonly<Record<string, string>> = {
+  disponibilitat: 'off.c_disponibilitat',
+  tancada: 'off.r_tancament',
+  ofertant: 'off.c_ofertant',
+  producte: 'off.c_product',
+  progres: 'off.c_progress',
+  estat: 'off.c_state',
+}
+
+// --- El Històric: la respuesta de la RPC ----------------------------------------------------
+
+export interface HistoricLlistat {
+  total: number
+  /** Las cerradas y canceladas sin ningún filtro («Mostrant n de m»). */
+  total_sense_filtres: number
+  totals: { ofertes: number; kg_total: number; kg_canalitzats: number }
+  files: FilaOfertaLlistat[]
+}
+
+const num = (v: unknown): number => {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+
+/** La respuesta de `ofertes_historic_llistat`, con valores por defecto si falta algo. */
+export function llegeixHistoric(d: unknown): HistoricLlistat {
+  const o = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>
+  const tt = (o.totals && typeof o.totals === 'object' ? o.totals : {}) as Record<string, unknown>
+  return {
+    total: num(o.total),
+    total_sense_filtres: num(o.total_sense_filtres),
+    totals: { ofertes: num(tt.ofertes), kg_total: num(tt.kg_total), kg_canalitzats: num(tt.kg_canalitzats) },
+    files: Array.isArray(o.files) ? (o.files as FilaOfertaLlistat[]) : [],
+  }
+}
+
+/** Una opción de faceta de la RPC del Històric. */
+export interface OpcioFacetaHistoric {
+  valor: string | null
+  etiqueta: string | null
+  n: number
+  kg?: number
+}
+
+/** La respuesta de `ofertes_historic_facetes`: por dimensión, sus opciones (lo demás se descarta). */
+export function llegeixFacetesHistoric(d: unknown): Record<string, OpcioFacetaHistoric[]> {
+  const o = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>
+  const out: Record<string, OpcioFacetaHistoric[]> = {}
+  for (const dim of DEF_HISTORIC.dimensions.map((x) => x.clau)) {
+    const llista = Array.isArray(o[dim]) ? (o[dim] as Record<string, unknown>[]) : []
+    out[dim] = llista.map((x) => ({
+      valor: typeof x.valor === 'string' ? x.valor : null,
+      etiqueta: typeof x.etiqueta === 'string' ? x.etiqueta : null,
+      n: num(x.n),
+      ...(x.kg !== undefined ? { kg: num(x.kg) } : {}),
+    }))
+  }
+  return out
+}
+
+// --- Exportar (Excel y PDF) -----------------------------------------------------------------
+
+/** El título del fichero por pestaña (literales). */
+const TITOL_EXPORT: Record<PestanyaOfertes, string> = {
+  validar: 'off.exp_validar',
+  actives: 'off.exp_actives',
+  esborranys: 'off.exp_esborranys',
+  historic: 'off.exp_historic',
+}
+
+/**
+ * Las columnas del fichero: referencia (el listado es del equipo), producto, variedad, ofertante,
+ * comarca, kilos ofrecidos y con salida, progreso, modalidades, tipus d'operació, disponibilidad,
+ * en el Històric la fecha de cierre, y el estado. El PDF (A4 apaisado) se queda con las que caben.
+ */
+export function defExportOfertes(
+  t: T, o: { pestanya: PestanyaOfertes; kgDe: (f: FilaOfertaLlistat) => number },
+): DefExport<FilaOfertaLlistat> {
+  const historic = o.pestanya === 'historic'
+  const pct = (f: FilaOfertaLlistat) => {
+    const p = progresDe(f.kg_total, o.kgDe(f))
+    return p === null ? null : Math.round(p * 100)
+  }
+  return {
+    nom: `ofertes-${o.pestanya}`,
+    titol: t(TITOL_EXPORT[o.pestanya]),
+    columnes: [
+      { clau: 'referencia', capcalera: t('off.x_referencia'), valor: (f) => f.id_excedente, ampleExcel: 22, pdf: { pes: 1.7 } },
+      { clau: 'producte', capcalera: t('off.c_product'), valor: (f) => f.producto, pdf: { pes: 1.4 } },
+      { clau: 'varietat', capcalera: t('off.x_varietat'), valor: (f) => f.variedad, pdf: { pes: 1.1 } },
+      { clau: 'ofertant', capcalera: t('off.c_ofertant'), valor: ofertantDe, ampleExcel: 30, pdf: { pes: 1.9 } },
+      { clau: 'comarca', capcalera: t('fl.d_comarca'), valor: (f) => (historic ? (f.zona ?? f.comarca) : f.comarca), pdf: { pes: 1.2 } },
+      { clau: 'kg', capcalera: t('off.x_kg'), valor: (f) => f.kg_total, tipus: 'kg', pdf: { pes: 0.9, alinea: 'dreta' } },
+      { clau: 'kg_canalitzats', capcalera: t('off.x_kg_canalitzats'), valor: o.kgDe, tipus: 'kg', pdf: { pes: 0.9, alinea: 'dreta' } },
+      { clau: 'progres', capcalera: t('off.x_progres'), valor: pct, tipus: 'nombre', formatExcel: '0', pdf: { pes: 0.7, alinea: 'dreta' } },
+      {
+        clau: 'modalitats', capcalera: t('fl.d_modalitat_prevista'), ampleExcel: 26, pdf: { pes: 1.3 },
+        valor: (f) => modalitatsOferta(f).map((m) => t(`od.mod_${m}`)).join(', '),
+      },
+      { clau: 'tipus_operacio', capcalera: t('fl.d_tipus_operacio'), valor: (f) => t(clauTipusOperacio(tipusOperacioDe(f))), ampleExcel: 20 },
+      { clau: 'disponibilitat', capcalera: t('off.c_disponibilitat'), valor: (f) => f.disponible_hasta, tipus: 'data', pdf: { pes: 1 } },
+      ...(historic
+        ? [{ clau: 'tancament', capcalera: t('off.r_tancament'), valor: (f: FilaOfertaLlistat) => f.tancada_at, tipus: 'data' as const, pdf: { pes: 1 } }]
+        : []),
+      { clau: 'estat', capcalera: t('off.c_state'), valor: (f) => t(etiquetaEstatOferta(f.estado).key), pdf: { pes: 1.1 } },
+    ],
+  }
 }

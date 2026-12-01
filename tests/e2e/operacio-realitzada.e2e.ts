@@ -166,11 +166,8 @@ test('1-2. el super_admin registra una donació de fa uns dies a dues entitats, 
 
   // Entrades i sortides: les dues sortides, amb la data i el distintiu.
   await page.goto('/equip/entrades-sortides')
-  // El buscador vive en el panel de filtros (en móvil, dentro de la hoja).
-  const cerca = page.getByTestId('pf-cerca')
-  if (!(await cerca.isVisible())) await page.getByTestId('pf-boto').click()
-  await cerca.fill(codi)
-  if (await page.getByTestId('pf-veure').isVisible()) await page.getByTestId('pf-veure').click()
+  // El buscador está siempre a la vista, fuera del panel de filtros (filtros unificados, 01-12-2026).
+  await page.getByTestId('pf-cerca').fill(codi)
   const files = page.getByTestId('es-fila')
   await expect(files).toHaveCount(2, { timeout: 30_000 })
   for (const f of await files.all()) {

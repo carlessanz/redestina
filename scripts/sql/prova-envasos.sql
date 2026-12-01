@@ -596,7 +596,7 @@ select pg_temp.ok((select bool_and(has_function_privilege('authenticated', f, 'E
                      from unnest(array[
                        'public.registrar_retorn_envasos(uuid,integer,date,text)',
                        'public.anular_retorn_envasos(uuid,text)',
-                       'public.envasos_seguiment(jsonb,integer,integer)',
+                       'public.envasos_seguiment(jsonb,integer,integer,text)',  -- p_ordre desde 20270627100100
                        'public.fixar_propietari_envasos(uuid,text)',
                        'public.fixar_envasos_canalitzacio(uuid,integer,date,text)',
                        'public.registrar_recollida(uuid,text,numeric,timestamptz,text,integer,date,text)',

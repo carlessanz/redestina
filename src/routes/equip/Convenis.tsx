@@ -6,6 +6,13 @@
 // como se reparten los dinamizadores. Se filtra en cliente, sobre lo ya cargado, igual que
 // `OffersList` y `Entitats`: son cientos de filas, no cientos de miles (deuda §12.5).
 //
+// Filtros unificados (01-12-2026): los tres desplegables pasan al panel lateral
+// (`LlistatAmbFiltres`, multiselección con contadores de `calculaFacetes`), con un periodo
+// sobre la fecha que enseña la tabla; el buscador sigue a la vista. Se recuerdan en este
+// navegador (`equip-convenis`; antes no se recordaban, no hay nada que migrar). La tabla
+// ordena por columna (`CapOrdenable`); el orden de entrada es el de siempre, el de alta
+// más reciente primero (`ORDRE_DEFECTE`: ninguna columna lo enseña).
+//
 // La comarca no está en `convenios`: sale de la ficha (`area_geografica`), que se pide
 // **solo de los ids que salen en pantalla**, como en `Albarans`. Traerse las 343 fichas
 // para poner una comarca en 12 filas sería cometer la deuda a propósito.
@@ -16,19 +23,25 @@ import { Eye } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
-import { casaCerca } from '../../lib/cerca'
-import { useCerca } from '../../hooks/useCerca'
+import { avuiLocal } from '../../lib/format'
 import { dataCurta } from '../../lib/albarans'
 import { ESTATS_CONVENI, TIPUS_CONVENI, estilEstatConveni, nomOrganitzacio } from '../../lib/convenis'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
 import type { ConvenioEstado, ConvenioTipo } from '../../types'
 import BotoIcona from '../../components/BotoIcona'
 import { FilaClicable } from '../../components/FilaClicable'
-import Desplegable from '../../components/Desplegable'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
@@ -51,6 +64,37 @@ interface Fila {
 
 interface Org { nom: string; comarca: string | null }
 
+/** Lo recordado en este navegador (`redestina-filtres:equip-convenis:v2`). */
+const CLAU_FILTRES = 'equip-convenis'
+
+/** Los filtros del panel. La fecha es la que enseña la tabla (contrafirma › firma › envío › alta). */
+const DEF_CONVENIS: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_CONVENI },
+    { clau: 'tipus', tipus: 'tancada', valors: TIPUS_CONVENI },
+    { clau: 'comarca', tipus: 'oberta' },
+  ],
+}
+
+/** El nombre de cada dimensión (cabecera de la sección y del chip). */
+const ETIQUETA_DIM: Record<string, string> = {
+  estat: 'conv.f_status', tipus: 'conv.f_model', comarca: 'conv.f_region',
+}
+
+/**
+ * El orden de entrada: el de la consulta (alta más reciente primero). Ninguna columna lo
+ * enseña, así que es una columna que no existe: `ordenaFiles` deja el orden original.
+ */
+const ORDRE_DEFECTE: Ordre = { col: 'defecte', dir: 'asc' }
+
+/** Desde este ancho del contenedor (`@4xl` = 56rem) se ven todas las columnas; por debajo, «Ordena» como desplegable. */
+const AMPLE_TOTES = 896
+
+/** La fecha que enseña la fila. */
+function dataFila(f: Fila): string {
+  return f.contrafirmado_at ?? f.firmado_at ?? f.enviado_at ?? f.created_at
+}
+
 /**
  * Lo que una columna escondida por ancho deja de enseñar, en una línea bajo la organización
  * (criterio de las tablas, 03-11-2026, AGENTS.md §2; la misma pieza que `equip/Documents`).
@@ -58,7 +102,9 @@ interface Org { nom: string; comarca: string | null }
  * delante y, al esconderse las últimas, nunca queda un separador colgando.
  */
 type Peca = { text: ReactNode; fins: 'md' | 'lg' | 'xl' }
-const AMAGA: Record<Peca['fins'], string> = { md: 'md:hidden', lg: 'lg:hidden', xl: 'xl:hidden' }
+// Por ancho del CONTENEDOR (`@container`), no de la ventana: el panel de filtros abierto se come
+// 256 px que la ventana no ve. `@sm` ≈ la ventana `md` (con el menú lateral), `@xl` ≈ `lg`, `@4xl` ≈ `xl`.
+const AMAGA: Record<Peca['fins'], string> = { md: '@sm:hidden', lg: '@xl:hidden', xl: '@4xl:hidden' }
 const RANG: Record<Peca['fins'], number> = { xl: 0, lg: 1, md: 2 }
 
 function Secundari({ peces }: { peces: Peca[] }) {
@@ -82,11 +128,8 @@ export default function Convenis() {
   const [orgs, setOrgs] = useState<Record<string, Org>>({})
   const [carregant, setCarregant] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const { cerca, setCerca, q } = useCerca()
-  // '' = «Tots» (la opción vacía de `Desplegable`).
-  const [estat, setEstat] = useState('')
-  const [tipus, setTipus] = useState('')
-  const [comarca, setComarca] = useState('')
+  const fm = useFiltresMultiples(CLAU_FILTRES, DEF_CONVENIS)
+  const [refTaula, ampleTaula] = useAmpleElement()
 
   const carrega = useCallback(async () => {
     // ⚠️ La lista de columnas va en UN literal (§7, deuda 46): partida, supabase-js pierde
@@ -137,68 +180,99 @@ export default function Convenis() {
     return (id ? orgs[id] : undefined) ?? { nom: '—', comarca: null }
   }, [orgs])
 
-  const comarques = useMemo(() => {
-    const set = new Set<string>()
-    for (const f of files) {
-      const c = orgDe(f).comarca
-      if (c) set.add(c)
-    }
-    return [...set].sort((a, b) => a.localeCompare(b, 'ca'))
-  }, [files, orgDe])
+  /** El nombre que enseña la fila (y por el que se ordena y se busca). */
+  const nomDe = useCallback((f: Fila): string => {
+    const o = orgDe(f)
+    return o.nom !== '—' ? o.nom : nomOrganitzacio(f.datos_org, null)
+  }, [orgDe])
 
-  const visibles = useMemo(() => {
-    return files.filter((f) => {
-      if (estat && f.estado !== estat) return false
-      if (tipus && f.tipo !== tipus) return false
+  // --- Filtros: el extractor de cada dimensión (la comarca, de la ficha) ---------------------
+  const defClient = useMemo<DefClient<Fila>>(() => ({
+    dims: [
+      { clau: 'estat', valor: (f) => f.estado },
+      { clau: 'tipus', valor: (f) => f.tipo },
+      { clau: 'comarca', valor: (f) => orgDe(f).comarca },
+    ],
+    rangs: [{ clau: 'periode', data: dataFila }],
+    cerca: (f) => {
       const o = orgDe(f)
-      if (comarca && (o.comarca ?? '') !== comarca) return false
-      return casaCerca([f.numero_completo, o.nom, o.comarca, nomOrganitzacio(f.datos_org, null)], q)
-    })
-  }, [files, q, estat, tipus, comarca, orgDe])
+      return [f.numero_completo, o.nom, o.comarca, nomOrganitzacio(f.datos_org, null)]
+    },
+  }), [orgDe])
+  const { files: filtrades, facetes } = useMemo(
+    () => calculaFacetes(files, defClient, DEF_CONVENIS, fm.filtres),
+    [files, defClient, fm.filtres],
+  )
+
+  // --- Orden por columna ------------------------------------------------------------------------
+  const cols = useMemo<ColOrdre<Fila>[]>(() => [
+    { col: 'numero', tipus: 'text', valor: (f) => f.numero_completo },
+    { col: 'org', tipus: 'text', valor: nomDe },
+    { col: 'model', tipus: 'text', valor: (f) => t(`sig.model_${f.tipo}`) },
+    { col: 'comarca', tipus: 'text', valor: (f) => orgDe(f).comarca },
+    // El estado, en el orden del circuito (no alfabético).
+    { col: 'estat', tipus: 'nombre', primer: 'asc', valor: (f) => ESTATS_CONVENI.indexOf(f.estado) },
+    { col: 'data', tipus: 'data', valor: dataFila },
+  ], [t, nomDe, orgDe])
+  const ot = useOrdreTaula({ cols, perDefecte: ORDRE_DEFECTE })
+  const visibles = useMemo(() => ordenaFiles(filtrades, cols, ot.ordre), [filtrades, cols, ot.ordre])
+
+  // --- Textos del panel y de los chips ----------------------------------------------------------
+  const etiqueta = useCallback((dim: string) => t(ETIQUETA_DIM[dim] ?? dim), [t])
+  const textValor = useCallback((dim: string, valor: string | null): string => {
+    if (valor === null) return t('pf.sense_valor')
+    if (dim === 'estat') return t(`conv.st_${valor}`)
+    if (dim === 'tipus') return t(`sig.model_${valor}`)
+    return valor
+  }, [t])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_CONVENIS, facetes, fm.filtres, { etiqueta, text: textValor, obertes: ['estat'] }),
+    [facetes, fm.filtres, etiqueta, textValor],
+  )
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta, text: textValor, etiquetaRang: () => t('conv.c_date'), t }))
+  const periode = periodeDe(DEF_CONVENIS, fm, 'periode', { t, etiqueta: t('conv.c_date'), rapids: true, avui: avuiLocal() })
+
+  const cap = (col: string, text: string, className?: string) => (
+    <CapOrdenable col={col} ordre={ot.ordre} onAlterna={ot.alterna} className={className}>{text}</CapOrdenable>
+  )
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t('conv.title')}</CardTitle>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <CardTitle>{t('conv.title')}</CardTitle>
+          <Button asChild variant="outline" className="h-11 whitespace-normal md:h-8">
+            <Link to="/equip/convenis/campanya">{t('conv.go_campaign')}</Link>
+          </Button>
+        </div>
         <p className="mt-1 text-sm text-muted-foreground">{t('conv.subtitle')}</p>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* A 360 px los cuatro controles van uno debajo de otro; desde `sm`, en dos
-            columnas. Los desplegables son `Desplegable`, que ya trae `text-base md:text-sm`
-            (§2, regla 1) y `w-full min-w-0`; van a la altura normal y no a `sm` para casar
-            con el buscador de al lado, que es un `Input` con su etiqueta encima. */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="conv-cerca">{t('c.search')}</Label>
-            <Input id="conv-cerca" type="search" placeholder={t('conv.search')}
-              value={cerca} onChange={(e) => setCerca(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="conv-estat">{t('conv.f_status')}</Label>
-            <Desplegable id="conv-estat" value={estat} onChange={setEstat} buit={t('conv.all')}
-              opcions={ESTATS_CONVENI.map((e) => ({ valor: e, text: t(`conv.st_${e}`) }))} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="conv-tipus">{t('conv.f_model')}</Label>
-            <Desplegable id="conv-tipus" value={tipus} onChange={setTipus} buit={t('conv.all')}
-              opcions={TIPUS_CONVENI.map((x) => ({ valor: x, text: t(`sig.model_${x}`) }))} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="conv-comarca">{t('conv.f_region')}</Label>
-            <Desplegable id="conv-comarca" value={comarca} onChange={setComarca} buit={t('conv.all')}
-              opcions={comarques.map((c) => ({ valor: c, text: c }))} />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="sm" className="whitespace-normal">
-            <Link to="/equip/convenis/campanya">{t('conv.go_campaign')}</Link>
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            {t('conv.count', { n: visibles.length, total: files.length })}
-          </span>
-        </div>
-
+        <LlistatAmbFiltres
+          id="conv-pf"
+          clauPanell={CLAU_FILTRES}
+          fm={fm}
+          seccions={seccions}
+          textXip={textXip}
+          periodes={[periode]}
+          cerca={{ placeholder: t('conv.search'), testid: 'conv-cerca' }}
+          n={carregant || error ? null : visibles.length}
+          total={files.length}
+          eines={
+            ampleTaula > 0 && ampleTaula < AMPLE_TOTES && <SelectorOrdre id="conv-ordre" className="w-full min-w-0 sm:w-72" ordre={ot.ordre} onCanvi={ot.posa}
+              perDefecte={ORDRE_DEFECTE}
+              cols={[
+                { col: 'org', etiqueta: t('conv.c_org') },
+                { col: 'estat', etiqueta: t('conv.c_status') },
+                { col: 'data', etiqueta: t('conv.c_date') },
+                { col: 'numero', etiqueta: t('conv.c_number') },
+                { col: 'model', etiqueta: t('conv.c_model') },
+                { col: 'comarca', etiqueta: t('conv.c_region') },
+              ]} />
+          }
+        >
+        <div ref={refTaula} className="@container space-y-3">
         {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
         {error && <p className="text-sm text-destructive">{t('c.load_error')}</p>}
 
@@ -209,17 +283,17 @@ export default function Convenis() {
               // Criterio de las tablas (03-11-2026, AGENTS.md §2): a 360 px quedan
               // organización, estado y acción; lo demás va bajo la organización hasta que
               // tiene columna —número desde `md`, modelo y fecha desde `lg`, comarca en `xl`—.
-              <Table>
+              <Table data-testid="conv-taula">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="hidden md:table-cell">{t('conv.c_number')}</TableHead>
-                    <TableHead>{t('conv.c_org')}</TableHead>
-                    <TableHead className="hidden lg:table-cell">{t('conv.c_model')}</TableHead>
-                    <TableHead className="hidden xl:table-cell">{t('conv.c_region')}</TableHead>
-                    <TableHead>{t('conv.c_status')}</TableHead>
-                    <TableHead className="hidden lg:table-cell">{t('conv.c_date')}</TableHead>
-                    <TableHead className="w-15 md:w-22">
-                      <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
+                    {cap('numero', t('conv.c_number'), 'hidden @sm:table-cell')}
+                    {cap('org', t('conv.c_org'))}
+                    {cap('model', t('conv.c_model'), 'hidden @xl:table-cell')}
+                    {cap('comarca', t('conv.c_region'), 'hidden @4xl:table-cell')}
+                    {cap('estat', t('conv.c_status'))}
+                    {cap('data', t('conv.c_date'), 'hidden @xl:table-cell')}
+                    <TableHead className="w-15 @sm:w-22">
+                      <span className="sr-only @sm:not-sr-only">{t('doc.c_actions')}</span>
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -228,10 +302,10 @@ export default function Convenis() {
                     const o = orgDe(f)
                     const ruta = `/equip/convenis/${f.id}`
                     const numero = f.numero_completo ?? t('conv.no_number')
-                    const data = dataCurta(f.contrafirmado_at ?? f.firmado_at ?? f.enviado_at ?? f.created_at)
+                    const data = dataCurta(dataFila(f))
                     return (
                       <FilaClicable key={f.id} to={ruta}>
-                        <TableCell className="hidden text-center font-medium tabular-nums md:table-cell">
+                        <TableCell className="hidden text-center font-medium tabular-nums @sm:table-cell">
                           {numero}
                         </TableCell>
                         {/* La organización ACTUAL, que es por lo que se busca; la razón social
@@ -251,18 +325,18 @@ export default function Convenis() {
                             { text: numero, fins: 'md' },
                           ]} />
                         </TableCell>
-                        <TableCell className="hidden text-center lg:table-cell">
+                        <TableCell className="hidden text-center @xl:table-cell">
                           <Badge variant="outline" className="whitespace-normal">{t(`sig.model_${f.tipo}`)}</Badge>
                         </TableCell>
-                        <TableCell className="hidden text-muted-foreground xl:table-cell">{o.comarca ?? '—'}</TableCell>
+                        <TableCell className="hidden text-muted-foreground @4xl:table-cell">{o.comarca ?? '—'}</TableCell>
                         <TableCell className="text-center">
                           <Badge className={`whitespace-normal ${estilEstatConveni(f.estado)}`}>{t(`conv.st_${f.estado}`)}</Badge>
                         </TableCell>
-                        <TableCell className="hidden text-center whitespace-nowrap text-muted-foreground lg:table-cell">
+                        <TableCell className="hidden text-center whitespace-nowrap text-muted-foreground @xl:table-cell">
                           {data}
                         </TableCell>
                         <TableCell>
-                          <div className="flex flex-col items-center justify-center gap-1 md:flex-row">
+                          <div className="flex flex-col items-center justify-center gap-1 @sm:flex-row">
                             <BotoIcona icona={Eye} etiqueta={t('conv.a_open')} onClick={() => navigate(ruta)} />
                           </div>
                         </TableCell>
@@ -273,6 +347,8 @@ export default function Convenis() {
               </Table>
             )
         )}
+        </div>
+        </LlistatAmbFiltres>
       </CardContent>
     </Card>
   )

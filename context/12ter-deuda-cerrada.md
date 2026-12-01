@@ -24,6 +24,7 @@ se va solo **cómo se llegó hasta aquí**.
 
 | # | Qué era | Cerrada |
 |---|---|---|
+| 233 | A 1280 px con el panel abierto no cabían las columnas de las sortides; `ui/sheet` decía «Close» | 01-12-2026 (panel plegado por defecto, la flecha en `columnesVisibles`, `useTOpcional`) |
 | 180 | El interés en maquila comparaba con `preu_minim` (el precio de venta) | `20270607100000` (19-11-2026: precio solo en venta) |
 | 128 | Una canalización conciliada sin coste no podía recibirlo después (su `sense_cost` no se levantaba) | `20270601100000` (D2: nace provisional y se valora al validar el mes de su albarán; la conciliación ya no pisa el coste) |
 | 1 | Sin linter y sin CI | 11-09-2026 |

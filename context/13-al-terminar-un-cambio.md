@@ -451,3 +451,10 @@
   Publicado el mismo día (`c905eb1`; las seis migraciones con `scripts/data/publicar-feedback-dani-sebas.sh`, y
   `crear-oferta`, `recollides-programades` y `whatsapp-webhook`): producción **2.864/2.864 y 96 sin datos**; Vercel
   `success` para el SHA; cortina 401; CORS al dominio en `crear-oferta`.
+- **01-12-2026 · filtros unificados, orden por columna y exportación de lo filtrado** (`20270627100000`…`20270627100400`,
+  sin Edge Functions): Vitest **2.845 (132 ficheros, 1 saltada)** + 65 de Deno; arnés del clon **3.078/3.078 y 43 sin
+  datos** (+161: bloques `FILTRES_UNIFICATS_*`, externos 42501 y orden o filtro inválido 22023); SQL `prova-*.sql` de las
+  cinco RPC en verde. E2E completo contra el clon (build estático): 378 en verde; arreglados tres que estaban viejos
+  (`desti-final`: el job mira `created_at`; `paritat-assistida`: la fecha pasada ya se admite en el ejercicio;
+  `certificats`: medía el diálogo a media animación). Quedan, ajenos a este cambio, el paso 8b de `circuit-tomaquet` y el
+  filtro del ranking en el detalle de la oferta (dependen de datos acumulados en el clon).

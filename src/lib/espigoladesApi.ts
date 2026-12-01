@@ -6,10 +6,14 @@ import { supabase } from './supabase'
 import { textError } from './textError'
 import type { EspigoladaDades, EspigoladaFila, EspigoladesFiltres, ProjecteSubvencio } from '../types'
 import {
-  argsDadesEspigolada, clauErrorEspigolades, filtresDeLEspigolada, llegeixLlistatEspigolades,
+  MIDA_EXPORTACIO_ESPIGOLADES, TOPE_EXPORTACIO_ESPIGOLADES, argsDadesEspigolada, clauErrorEspigolades,
+  filtresDeLEspigolada, llegeixFacetesEspigolades, llegeixLlistatEspigolades,
   type EntradaEspigolada, type PaginaEspigolades,
 } from './espigolades'
 import type { FitxaSelector } from './opcionsSelector'
+import type { FiltresGen } from './filtresDef'
+import type { FacetesGen } from './facetes'
+import { carregaTot } from './exportLlistat'
 
 export type ResultatEspigolades<T> = { ok: true; data: T } | { ok: false; missatge: string; codi: string | null }
 
@@ -129,12 +133,34 @@ export function fixaResponsable(excedente: string, responsable: string): Promise
 // El listado
 // ---------------------------------------------------------------------------
 
-/** Una página de `espigolades_llistat`. */
+/**
+ * Una página de `espigolades_llistat`. `filtres`: los de siempre (`EspigoladesFiltres`) o el estado
+ * del panel (`FiltresGen`, ya normalizado con `DEF_ESPIGOLADES`). `ordre`: `<col>_<dir>` o null (el
+ * orden de siempre: la más reciente arriba).
+ */
 export function carregaEspigolades(
-  filtres: EspigoladesFiltres, limit: number, offset: number,
+  filtres: EspigoladesFiltres | FiltresGen, limit: number, offset: number, ordre: string | null = null,
 ): Promise<ResultatEspigolades<PaginaEspigolades>> {
-  return crida<unknown>('espigolades_llistat', { p_filtres: filtres, p_limit: limit, p_offset: offset })
+  return crida<unknown>('espigolades_llistat', { p_filtres: filtres, p_limit: limit, p_offset: offset, p_ordre: ordre })
     .then((r) => (r.ok ? { ok: true as const, data: llegeixLlistatEspigolades(r.data) } : r))
+}
+
+/** Los contadores del panel de filtros (`espigolades_facetes`): cada dimensión, con los demás filtros. */
+export function carregaFacetesEspigolades(filtres: FiltresGen): Promise<ResultatEspigolades<FacetesGen>> {
+  return crida<unknown>('espigolades_facetes', { p_filtres: filtres })
+    .then((r) => (r.ok ? { ok: true as const, data: llegeixFacetesEspigolades(r.data) } : r))
+}
+
+/**
+ * TODAS las espigolades filtradas, en el orden de la tabla, para exportar (de 500 en 500). null si
+ * falla alguna página o si pasan del tope: un fichero que dice «S'exportaran N files» no puede
+ * salir con menos.
+ */
+export function carregaTotesEspigolades(filtres: FiltresGen, ordre: string | null): Promise<EspigoladaFila[] | null> {
+  return carregaTot<EspigoladaFila>(async (limit, offset) => {
+    const r = await carregaEspigolades(filtres, limit, offset, ordre)
+    return r.ok ? { total: r.data.total, files: r.data.files } : null
+  }, { mida: MIDA_EXPORTACIO_ESPIGOLADES, tope: TOPE_EXPORTACIO_ESPIGOLADES })
 }
 
 /**

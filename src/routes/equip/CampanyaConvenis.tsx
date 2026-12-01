@@ -16,6 +16,12 @@
 // cuenta; en serie se sabe exactamente cuál falló y en quién, y una tanda a medias se puede
 // repetir sin duplicar nada —`preparar_convenio` es idempotente y reenviar revoca el
 // enlace anterior—. Veinticinco correos de golpe tampoco es algo que convenga acelerar.
+//
+// Filtros unificados (01-12-2026): «Què vols veure» sigue siendo un selector —no filtra, cambia
+// qué lista se trabaja—; la comarca, el modelo y lo que le falta a la ficha van al panel lateral
+// (`LlistatAmbFiltres`, multiselección con contadores sobre la vista elegida). Se recuerdan en
+// este navegador (`equip-campanya-convenis`; antes no se recordaban). Las dos tablas ordenan por
+// columna; la tanda («Tria'n 25») sigue el orden que se ve.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -28,11 +34,20 @@ import { motiuCanal } from '../../lib/canals'
 import BotoAmbMotiu from '../../components/proces/BotoAmbMotiu'
 import BotoIcona from '../../components/BotoIcona'
 import { TitolFila } from '../../components/FilaClicable'
-import { casaCerca } from '../../lib/cerca'
-import { useCerca } from '../../hooks/useCerca'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
+import Desplegable from '../../components/Desplegable'
 import { textError } from '../../lib/textError'
 import { dataCurta } from '../../lib/albarans'
-import { enviarConveniPerCorreu } from '../../lib/convenis'
+import { TIPUS_CONVENI, enviarConveniPerCorreu } from '../../lib/convenis'
 import type { CampanyaFila, FitxaIncompleta } from '../../lib/convenis'
 import { Casella } from '../../components/Casella'
 import { useConfirma } from '../../components/DialegConfirma'
@@ -40,19 +55,78 @@ import { getTestMode } from '../../lib/settings'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 
-const TOTS = '__tots'
 const TANDA = 25
 
 type Vista = 'llestes' | 'incompletes' | 'sense_correu' | 'totes'
+const VISTES: readonly { valor: Vista; clau: string }[] = [
+  { valor: 'llestes', clau: 'camp.v_ready' },
+  { valor: 'incompletes', clau: 'camp.v_incomplete' },
+  { valor: 'sense_correu', clau: 'camp.v_nomail' },
+  { valor: 'totes', clau: 'camp.v_all' },
+]
+
+/** Lo recordado en este navegador (`redestina-filtres:equip-campanya-convenis:v2`). */
+const CLAU_FILTRES = 'equip-campanya-convenis'
+
+/** Lo que le puede faltar a una ficha (`v_fitxes_incompletes_conveni.falta`). */
+const FALTES = ['correu', 'nif', 'domicili', 'poblacio'] as const
+
+/** Los filtros del panel (sin periodo: una ficha no tiene fecha de campaña). */
+const DEF_CAMPANYA: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'comarca', tipus: 'oberta' },
+    { clau: 'tipus', tipus: 'tancada', valors: TIPUS_CONVENI },
+    // «Sense valor» = no le falta nada: «Fitxa completa».
+    { clau: 'falta', tipus: 'tancada', valors: FALTES, ambNull: true },
+  ],
+  rangs: [],
+}
+
+const DEF_CLIENT: DefClient<FitxaIncompleta> = {
+  dims: [
+    { clau: 'comarca', valor: (f) => f.comarca },
+    { clau: 'tipus', valor: (f) => f.tipo },
+    { clau: 'falta', valor: (f) => f.falta ?? [] },
+  ],
+  cerca: (f) => [f.nom, f.email, f.comarca],
+}
+
+const ETIQUETA_DIM: Record<string, string> = {
+  comarca: 'conv.f_region', tipus: 'conv.f_model', falta: 'camp.c_missing',
+}
+
+/** Las fichas: por nombre, como llegan de la vista. */
+const ORDRE_FITXES: Ordre = { col: 'org', dir: 'asc' }
+/**
+ * La lista de fichas esconde columnas por ancho del CONTENEDOR (`@container`): el panel de filtros
+ * abierto se come 256 px que la ventana no ve. Desde `@4xl` (56rem ≈ la ventana `xl`) se ven todas.
+ */
+const AMPLE_TOTES = 896
+const COLS_FITXES: ColOrdre<FitxaIncompleta>[] = [
+  { col: 'org', tipus: 'text', valor: (f) => f.nom },
+  { col: 'model', tipus: 'text', valor: (f) => f.tipo },
+  { col: 'comarca', tipus: 'text', valor: (f) => f.comarca },
+  // Cuántas cosas faltan (sin correo, la que más pesa: va a la firma presencial).
+  { col: 'falta', tipus: 'nombre', valor: (f) => (f.falta ?? []).length + (f.nomes_firma_assistida ? 10 : 0) },
+]
+
+/** El seguimiento: por comarca, como llega de la vista. */
+const ORDRE_RESUM: Ordre = { col: 'comarca', dir: 'asc' }
+const enMarxaDe = (r: CampanyaFila) => r.pendents_firma + r.per_contrasignar + r.retornats
+const COLS_RESUM: ColOrdre<CampanyaFila>[] = [
+  { col: 'model', tipus: 'text', valor: (r) => r.tipo },
+  { col: 'comarca', tipus: 'text', valor: (r) => r.comarca },
+  { col: 'orgs', tipus: 'nombre', valor: (r) => r.organitzacions },
+  { col: 'vigents', tipus: 'nombre', valor: (r) => r.vigents },
+  { col: 'en_marxa', tipus: 'nombre', valor: enMarxaDe },
+  { col: 'sense', tipus: 'nombre', valor: (r) => r.sense_conveni },
+  { col: 'pct', tipus: 'nombre', valor: (r) => r.pct_vigent ?? 0 },
+]
 
 interface Resultat {
   clau: string
@@ -78,8 +152,10 @@ export default function CampanyaConvenis() {
   const [error, setError] = useState<string | null>(null)
 
   const [vista, setVista] = useState<Vista>('llestes')
-  const [comarca, setComarca] = useState<string>(TOTS)
-  const { cerca, setCerca, q } = useCerca()
+  const fm = useFiltresMultiples(CLAU_FILTRES, DEF_CAMPANYA)
+  const [refTaula, ampleTaula] = useAmpleElement()
+  const ordFitxes = useOrdreTaula({ cols: COLS_FITXES, perDefecte: ORDRE_FITXES })
+  const ordResum = useOrdreTaula({ cols: COLS_RESUM, perDefecte: ORDRE_RESUM })
   const [triades, setTriades] = useState<Set<string>>(new Set())
 
   const [enviant, setEnviant] = useState(false)
@@ -110,13 +186,8 @@ export default function CampanyaConvenis() {
 
   useEffect(() => { void carrega() }, [carrega])
 
-  const comarques = useMemo(() => {
-    const set = new Set<string>()
-    for (const f of fitxes) if (f.comarca) set.add(f.comarca)
-    return [...set].sort((a, b) => a.localeCompare(b, 'ca'))
-  }, [fitxes])
-
-  const visibles = useMemo(() => {
+  // Primero la vista (qué lista se trabaja); sobre ella, los filtros del panel y sus contadores.
+  const delaVista = useMemo(() => {
     return fitxes.filter((f) => {
       // Quien ya tiene convenio vigente no es trabajo de la campaña, en ninguna vista
       // salvo la de «totes»: si sale ahí es para poder comprobarlo, no para reenviarle.
@@ -125,10 +196,29 @@ export default function CampanyaConvenis() {
       if (vista === 'llestes' && (f.nomes_firma_assistida || falta.length > 0)) return false
       if (vista === 'incompletes' && (f.nomes_firma_assistida || falta.length === 0)) return false
       if (vista === 'sense_correu' && !f.nomes_firma_assistida) return false
-      if (comarca !== TOTS && (f.comarca ?? '') !== comarca) return false
-      return casaCerca([f.nom, f.email, f.comarca], q)
+      return true
     })
-  }, [fitxes, vista, comarca, q])
+  }, [fitxes, vista])
+  const { files: filtrades, facetes } = useMemo(
+    () => calculaFacetes(delaVista, DEF_CLIENT, DEF_CAMPANYA, fm.filtres),
+    [delaVista, fm.filtres],
+  )
+  const visibles = useMemo(() => ordenaFiles(filtrades, COLS_FITXES, ordFitxes.ordre), [filtrades, ordFitxes.ordre])
+  const resumOrdenat = useMemo(() => ordenaFiles(resum, COLS_RESUM, ordResum.ordre), [resum, ordResum.ordre])
+
+  const etiqueta = useCallback((dim: string) => t(ETIQUETA_DIM[dim] ?? dim), [t])
+  const textValor = useCallback((dim: string, valor: string | null): string => {
+    if (dim === 'falta') return valor === null ? t('camp.f_complet') : t(`camp.miss_${valor}`)
+    if (valor === null) return t('pf.sense_valor')
+    if (dim === 'tipus') return t(`sig.model_${valor}`)
+    return valor
+  }, [t])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_CAMPANYA, facetes, fm.filtres, { etiqueta, text: textValor, obertes: ['comarca'] }),
+    [facetes, fm.filtres, etiqueta, textValor],
+  )
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta, text: textValor, etiquetaRang: () => t('pf.periode'), t }))
 
   /** Solo se puede mandar a quien tiene correo: sin él, la vía es la firma presencial. */
   const enviables = useMemo(
@@ -253,21 +343,33 @@ export default function CampanyaConvenis() {
             // organizaciones y % firmado; el modelo y el desglose van bajo la comarca hasta
             // que tienen columna —vigentes y sin convenio desde `md`, modelo y en marcha
             // desde `lg`—.
-            <Table>
+            <>
+            <SelectorOrdre id="camp-ordre-resum" className="w-full md:hidden" ordre={ordResum.ordre} onCanvi={ordResum.posa}
+              perDefecte={ORDRE_RESUM}
+              cols={[
+                { col: 'comarca', etiqueta: t('conv.c_region') },
+                { col: 'orgs', etiqueta: t('camp.c_orgs') },
+                { col: 'pct', etiqueta: t('camp.c_pct') },
+                { col: 'vigents', etiqueta: t('camp.c_current') },
+                { col: 'en_marxa', etiqueta: t('camp.c_pending') },
+                { col: 'sense', etiqueta: t('camp.c_none') },
+                { col: 'model', etiqueta: t('conv.c_model') },
+              ]} />
+            <Table data-testid="camp-taula-resum">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="hidden lg:table-cell">{t('conv.c_model')}</TableHead>
-                  <TableHead>{t('conv.c_region')}</TableHead>
-                  <TableHead>{t('camp.c_orgs')}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t('camp.c_current')}</TableHead>
-                  <TableHead className="hidden lg:table-cell">{t('camp.c_pending')}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t('camp.c_none')}</TableHead>
-                  <TableHead>{t('camp.c_pct')}</TableHead>
+                  <CapOrdenable col="model" ordre={ordResum.ordre} onAlterna={ordResum.alterna} className="hidden lg:table-cell">{t('conv.c_model')}</CapOrdenable>
+                  <CapOrdenable col="comarca" ordre={ordResum.ordre} onAlterna={ordResum.alterna}>{t('conv.c_region')}</CapOrdenable>
+                  <CapOrdenable col="orgs" ordre={ordResum.ordre} onAlterna={ordResum.alterna}>{t('camp.c_orgs')}</CapOrdenable>
+                  <CapOrdenable col="vigents" ordre={ordResum.ordre} onAlterna={ordResum.alterna} className="hidden md:table-cell">{t('camp.c_current')}</CapOrdenable>
+                  <CapOrdenable col="en_marxa" ordre={ordResum.ordre} onAlterna={ordResum.alterna} className="hidden lg:table-cell">{t('camp.c_pending')}</CapOrdenable>
+                  <CapOrdenable col="sense" ordre={ordResum.ordre} onAlterna={ordResum.alterna} className="hidden md:table-cell">{t('camp.c_none')}</CapOrdenable>
+                  <CapOrdenable col="pct" ordre={ordResum.ordre} onAlterna={ordResum.alterna}>{t('camp.c_pct')}</CapOrdenable>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {resum.map((r) => {
-                  const enMarxa = r.pendents_firma + r.per_contrasignar + r.retornats
+                {resumOrdenat.map((r) => {
+                  const enMarxa = enMarxaDe(r)
                   return (
                     <TableRow key={`${r.tipo}-${r.comarca}`}>
                       <TableCell className="hidden text-center lg:table-cell">
@@ -297,6 +399,7 @@ export default function CampanyaConvenis() {
                 })}
               </TableBody>
             </Table>
+            </>
           )}
         </CardContent>
       </Card>
@@ -308,34 +411,11 @@ export default function CampanyaConvenis() {
           <p className="mt-1 text-sm text-muted-foreground">{t('camp.list_subtitle')}</p>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="camp-vista">{t('camp.f_view')}</Label>
-              <Select value={vista} onValueChange={(v) => setVista(v as Vista)}>
-                <SelectTrigger id="camp-vista" className="w-full text-base md:text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="llestes">{t('camp.v_ready')}</SelectItem>
-                  <SelectItem value="incompletes">{t('camp.v_incomplete')}</SelectItem>
-                  <SelectItem value="sense_correu">{t('camp.v_nomail')}</SelectItem>
-                  <SelectItem value="totes">{t('camp.v_all')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="camp-comarca">{t('conv.f_region')}</Label>
-              <Select value={comarca} onValueChange={setComarca}>
-                <SelectTrigger id="camp-comarca" className="w-full text-base md:text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={TOTS}>{t('conv.all')}</SelectItem>
-                  {comarques.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="camp-cerca">{t('c.search')}</Label>
-              <Input id="camp-cerca" type="search" value={cerca}
-                onChange={(e) => setCerca(e.target.value)} />
-            </div>
+          {/* La vista no es un filtro: cambia qué lista se trabaja. Por eso no va al panel. */}
+          <div className="space-y-1.5 sm:w-72">
+            <Label htmlFor="camp-vista">{t('camp.f_view')}</Label>
+            <Desplegable id="camp-vista" value={vista} onChange={(v) => setVista(v as Vista)}
+              opcions={VISTES.map((v) => ({ valor: v.valor, text: t(v.clau) }))} data-testid="camp-vista" />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -368,6 +448,27 @@ export default function CampanyaConvenis() {
             </div>
           )}
 
+          <LlistatAmbFiltres
+            id="camp-pf"
+            clauPanell={CLAU_FILTRES}
+            fm={fm}
+            seccions={seccions}
+            textXip={textXip}
+            cerca={{ placeholder: t('camp.search'), testid: 'camp-cerca' }}
+            n={carregant ? null : visibles.length}
+            total={delaVista.length}
+            eines={
+              ampleTaula > 0 && ampleTaula < AMPLE_TOTES && <SelectorOrdre id="camp-ordre" className="w-full min-w-0 sm:w-72" ordre={ordFitxes.ordre} onCanvi={ordFitxes.posa}
+                perDefecte={ORDRE_FITXES}
+                cols={[
+                  { col: 'org', etiqueta: t('conv.c_org') },
+                  { col: 'falta', etiqueta: t('camp.c_missing') },
+                  { col: 'model', etiqueta: t('conv.c_model') },
+                  { col: 'comarca', etiqueta: t('conv.c_region') },
+                ]} />
+            }
+          >
+          <div ref={refTaula} className="@container">
           {visibles.length === 0
             ? <p className="text-sm text-muted-foreground">{t('camp.list_empty')}</p>
             : (
@@ -375,16 +476,16 @@ export default function CampanyaConvenis() {
               // la organización (con su correo debajo), el estado de la ficha y la acción; el
               // modelo tiene columna desde `lg` y la comarca desde `xl`, y hasta entonces van
               // bajo el correo.
-              <Table>
+              <Table data-testid="camp-taula">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-10"><span className="sr-only">{t('camp.c_pick')}</span></TableHead>
-                    <TableHead>{t('conv.c_org')}</TableHead>
-                    <TableHead className="hidden lg:table-cell">{t('conv.c_model')}</TableHead>
-                    <TableHead className="hidden xl:table-cell">{t('conv.c_region')}</TableHead>
-                    <TableHead>{t('camp.c_missing')}</TableHead>
-                    <TableHead className="w-15 md:w-22">
-                      <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
+                    <CapOrdenable col="org" ordre={ordFitxes.ordre} onAlterna={ordFitxes.alterna}>{t('conv.c_org')}</CapOrdenable>
+                    <CapOrdenable col="model" ordre={ordFitxes.ordre} onAlterna={ordFitxes.alterna} className="hidden @xl:table-cell">{t('conv.c_model')}</CapOrdenable>
+                    <CapOrdenable col="comarca" ordre={ordFitxes.ordre} onAlterna={ordFitxes.alterna} className="hidden @4xl:table-cell">{t('conv.c_region')}</CapOrdenable>
+                    <CapOrdenable col="falta" ordre={ordFitxes.ordre} onAlterna={ordFitxes.alterna}>{t('camp.c_missing')}</CapOrdenable>
+                    <TableHead className="w-15 @sm:w-22">
+                      <span className="sr-only @sm:not-sr-only">{t('doc.c_actions')}</span>
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -412,15 +513,15 @@ export default function CampanyaConvenis() {
                           <span className="block text-xs wrap-anywhere text-muted-foreground">{f.email ?? t('camp.no_mail')}</span>
                           {/* La comarca tiene columna en `xl` y el modelo en `lg`: el «·» va
                               delante del modelo para que nunca quede colgando. */}
-                          <span className="block text-xs text-muted-foreground xl:hidden">
+                          <span className="block text-xs text-muted-foreground @4xl:hidden">
                             {f.comarca}
-                            <span className="lg:hidden">{f.comarca ? ' · ' : ''}{t(`sig.model_${f.tipo}`)}</span>
+                            <span className="@xl:hidden">{f.comarca ? ' · ' : ''}{t(`sig.model_${f.tipo}`)}</span>
                           </span>
                         </TableCell>
-                        <TableCell className="hidden text-center lg:table-cell">
+                        <TableCell className="hidden text-center @xl:table-cell">
                           <Badge variant="outline" className="whitespace-normal">{t(`sig.model_${f.tipo}`)}</Badge>
                         </TableCell>
-                        <TableCell className="hidden text-muted-foreground xl:table-cell">{f.comarca ?? '—'}</TableCell>
+                        <TableCell className="hidden text-muted-foreground @4xl:table-cell">{f.comarca ?? '—'}</TableCell>
                         <TableCell className="text-center">
                           <div className="flex flex-wrap items-center justify-center gap-1">
                             {f.te_conveni_vigent && (
@@ -438,7 +539,7 @@ export default function CampanyaConvenis() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="flex flex-col items-center justify-center gap-1 md:flex-row">
+                          <div className="flex flex-col items-center justify-center gap-1 @sm:flex-row">
                             <BotoIcona
                               icona={Eye}
                               etiqueta={t('camp.a_open_record')}
@@ -452,6 +553,8 @@ export default function CampanyaConvenis() {
                 </TableBody>
               </Table>
             )}
+          </div>
+          </LlistatAmbFiltres>
         </CardContent>
       </Card>
     </div>

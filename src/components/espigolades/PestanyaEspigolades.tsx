@@ -4,44 +4,70 @@
 //
 //   · Totales arriba (de TODO lo filtrado): espigolades, kilos, participantes y cuántas no los
 //     tienen todavía.
-//   · Filtros propios: periodo (sobre la fecha de la espigolada), proyecto, responsable, productor,
-//     comarca, estado de la oferta, «Participants» (sense · amb) y buscador; paginación de 25.
 //   · Clicar la fila abre la ficha (`DialegEspigolada`, `?espigolada=<id>`); el chevron despliega
 //     las salidas con sus albaranes.
 //
-// Datos: `espigolades_llistat()` (solo el equipo). Patrones copiados de «Envasos pendents de
-// retorn»: la página va atada a la clave de los filtros, el buscador va al servidor con espera y
-// cada petición lleva su número para que una respuesta lenta no pise a una nueva. La lógica pura
-// vive en `lib/espigolades.ts`.
+// FILTROS UNIFICADOS (01-12-2026): el panel lateral de facetas (`components/filtres/LlistatAmbFiltres`,
+// que nace PLEGADO) sustituye a la barra de desplegables. Dimensiones: proyecto, responsable,
+// productor, comarca, estado de la oferta y participantes (`sense` · `amb`), más el periodo
+// (sobre la fecha de la espigolada) con periodos rápidos y el buscador, siempre a la vista. Los
+// contadores los da la base (`espigolades_facetes`); lo marcado se recuerda con la MISMA clave de
+// antes (`equip-espigolades`, la versión 1 se migra al leer) y viaja en la URL con su prefijo
+// (`?fg_projecte=…`), para no chocar con los filtros de «Sortides» (`f_`).
+//
+//   · Flechas en las cabeceras (orden en el SERVIDOR, `p_ordre`; `?fg_ordre=col.dir`); por
+//     defecto, el de siempre (la más reciente arriba). Las columnas que se pintan dependen del
+//     ANCHO de la zona de la tabla (`useAmpleElement`; con el panel abierto caben menos); si hay
+//     alguna escondida, el desplegable «Ordena» ofrece todas.
+//   · Exportar (`BotonsExporta`): Excel y PDF de TODO lo filtrado en el orden de la tabla, con el
+//     aviso «S'exportaran N files…»; el Excel lleva además la hoja de las salidas
+//     (`lib/espigoladesExport.ts`).
+//
+// Datos: `espigolades_llistat()` y `espigolades_facetes()` (solo el equipo), por
+// `hooks/useLlistatServidor` (página atada a filtros + orden, cada petición con su número,
+// facetas con espera). La lógica pura vive en `lib/espigolades.ts`.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useT } from '../../lib/i18n'
-import { kg, nombre } from '../../lib/format'
-import { nombrePagines, textPagina } from '../../lib/llistatOfertes'
+import { avuiLocal, kg, nombre } from '../../lib/format'
+import { descarregarBlob } from '../../lib/tancament'
+import { textPagina } from '../../lib/llistatOfertes'
 import { etiquetaEstatOferta } from '../../lib/procesOferta'
+import { rangsInvertits, type XipDef } from '../../lib/filtresDef'
+import type { FacetesGen } from '../../lib/facetes'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { nomFitxer, textosExport, type ContextExport } from '../../lib/exportLlistat'
+import { blobPdfLlistat } from '../../lib/pdfLlistat'
 import {
-  ESTATS_FILTRE_ESPIGOLADES, FILTRE_PARTICIPANTS, LIMIT_OPCIONS_ESPIGOLADES, MIDA_PAGINA_ESPIGOLADES,
-  ambFiltresEspigolades, argsFiltresEspigolades, clauErrorEspigolades, clauFiltreParticipants, opcionsEspigolades,
-  rangInvertitEspigolades, textProjecte, type OpcionsLlista, type PaginaEspigolades,
+  CLAU_COL_ESPIGOLADES, CLAU_DIM_ESPIGOLADES, COLS_ORDRE_ESPIGOLADES, DEF_ESPIGOLADES, DIMENSIONS_ESPIGOLADES,
+  MIDA_PAGINA_ESPIGOLADES, ORDRE_PER_DEFECTE_ESPIGOLADES, clauErrorEspigolades, clauFiltreParticipants,
+  nivellColumnesEspigolades, ordreServidorEspigolades, type DimEspigolades, type PaginaEspigolades,
 } from '../../lib/espigolades'
-import { carregaEspigolades, carregaProjectes } from '../../lib/espigoladesApi'
-import type { EspigoladesFiltres, EstadoExcedente, ProjecteSubvencio } from '../../types'
-import { useFiltresLlistat } from '../../hooks/useFiltresLlistat'
-import { useCerca } from '../../hooks/useCerca'
+import { blobExcelEspigolades, defExportEspigolades, defExportSortidesEspigolades } from '../../lib/espigoladesExport'
+import { carregaEspigolades, carregaFacetesEspigolades, carregaTotesEspigolades } from '../../lib/espigoladesApi'
+import type { EspigoladaFila, EstadoExcedente } from '../../types'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useLlistatServidor } from '../../hooks/useLlistatServidor'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
 import { useDialegPerUrl } from '../../hooks/useDialegPerUrl'
-import { useMembresEquip } from '../../hooks/useMembresEquip'
-import BarraFiltres from '../BarraFiltres'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
+import { usePuntTall } from '../../hooks/usePuntTall'
 import CarregantSeccio from '../CarregantSeccio'
+import LlistatAmbFiltres from '../filtres/LlistatAmbFiltres'
+import BotonsExporta from '../exporta/BotonsExporta'
+import SelectorOrdre from '../taula/SelectorOrdre'
 import FranjaXifres from '../sortides/FranjaXifres'
 import TaulaEspigolades from './TaulaEspigolades'
 import DialegEspigolada from './DialegEspigolada'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 
-/** La espera del buscador antes de preguntar al servidor (la de «Entrades i sortides»). */
-const ESPERA_CERCA_MS = 300
-const OPCIONS_BUIDES: { productors: OpcionsLlista; comarques: string[] } = { productors: { ids: [], noms: {} }, comarques: [] }
+/** La clave de lo recordado (la misma de `useFiltresLlistat`: la versión 1 se migra al leer). */
+const CLAU_FILTRES = 'equip-espigolades'
+/** El parámetro del orden en la URL (`?ordre=` ya es de «Sortides», en la misma ruta). */
+const PARAM_ORDRE = 'fg_ordre'
+/** Las secciones del panel que se abren desplegadas (las cortas y las que más se usan). */
+const OBERTES: readonly DimEspigolades[] = ['projecte', 'estat', 'participants']
 
 export default function PestanyaEspigolades() {
   const { t } = useT()
@@ -50,72 +76,107 @@ export default function PestanyaEspigolades() {
   const dialeg = useDialegPerUrl(['espigolada'] as const)
   const oberta = dialeg.valors.espigolada
 
-  // --- Filtros y buscador --------------------------------------------------------------------
-  const f = useFiltresLlistat('equip-espigolades')
-  const { cerca, setCerca } = useCerca()
-  const [cercaServ, setCercaServ] = useState(cerca)
-  useEffect(() => {
-    const id = setTimeout(() => setCercaServ(cerca), ESPERA_CERCA_MS)
-    return () => clearTimeout(id)
-  }, [cerca])
-  const args = useMemo(
-    () => argsFiltresEspigolades({ valors: f.valors, desDe: f.desDe, finsA: f.finsA, cerca: cercaServ }),
-    [f.valors, f.desDe, f.finsA, cercaServ],
-  )
-  const clauArgs = JSON.stringify(args)
-  const invertit = rangInvertitEspigolades(args)
-  const filtrat = ambFiltresEspigolades(args)
-  // Sube tras guardar en la ficha: todo se relee.
-  const [versio, setVersio] = useState(0)
-  const recarrega = useCallback(() => setVersio((v) => v + 1), [])
+  // --- Filtros y orden ------------------------------------------------------------------------
+  const fm = useFiltresMultiples(CLAU_FILTRES, DEF_ESPIGOLADES, { url: true })
+  const filtres = fm.filtres
+  const invertit = rangsInvertits(DEF_ESPIGOLADES, filtres).length > 0
+  const filtrat = fm.actius > 0
+  const ord = useOrdreTaula<EspigoladaFila>({
+    cols: COLS_ORDRE_ESPIGOLADES, perDefecte: ORDRE_PER_DEFECTE_ESPIGOLADES, url: PARAM_ORDRE,
+  })
+  const pOrdre = ordreServidorEspigolades(ord.ordre)
 
-  // --- Las opciones: productores y comarcas del listado sin filtros; proyectos y equipo --------
-  const [opcions, setOpcions] = useState(OPCIONS_BUIDES)
-  const [totalSenseFiltres, setTotalSenseFiltres] = useState(0)
-  const [projectes, setProjectes] = useState<ProjecteSubvencio[]>([])
-  const { membres } = useMembresEquip()
+  // --- La página (atada a filtros y orden) y las facetas, con espera -------------------------
+  const llistat = useLlistatServidor<PaginaEspigolades, FacetesGen>({
+    clau: `${fm.clau}|${pOrdre ?? ''}`,
+    clauFacetes: fm.clau,
+    mida: MIDA_PAGINA_ESPIGOLADES,
+    errorPrevi: invertit ? 'esp.err_rang' : null,
+    clauError: (m) => clauErrorEspigolades(m) ?? 'esp.err_carrega',
+    pagina: (offset, limit) => carregaEspigolades(filtres, limit, offset, pOrdre),
+    facetes: () => carregaFacetesEspigolades(filtres),
+    // Las etiquetas vistas (`dim:valor` → nombre), para los chips y la hoja «Filtres».
+    etiquetesDe: (f) => DIMENSIONS_ESPIGOLADES.flatMap((d) => (f[d] ?? []).map((o) => [`${d}:${o.valor ?? ''}`, o.etiqueta ?? ''] as const)),
+  })
+  const { dades, carregant, error: errorKey, pagina, nPagines, anaAPagina, facetes, carregantFacetes, etiquetes } = llistat
+
+  // --- «Mostrant n de m»: cuántas hay sin filtros (las que se ven al entrar sin nada marcado) --
+  const [versio, setVersio] = useState(0)
+  const [totalSenseFiltres, setTotalSenseFiltres] = useState<number | null>(null)
   useEffect(() => {
     let viu = true
-    void Promise.all([carregaEspigolades({}, LIMIT_OPCIONS_ESPIGOLADES, 0), carregaProjectes()]).then(([r, p]) => {
-      if (!viu) return
-      if (r.ok) {
-        setOpcions(opcionsEspigolades(r.data.files))
-        setTotalSenseFiltres(r.data.total)
-      }
-      if (p.ok) setProjectes(p.data)
-    })
+    void carregaEspigolades({}, 1, 0).then((r) => { if (viu && r.ok) setTotalSenseFiltres(r.data.total) })
     return () => { viu = false }
   }, [versio])
-  const nomProjecte = useMemo(() => Object.fromEntries(projectes.map((p) => [p.id, textProjecte(p)])) as Record<string, string>, [projectes])
-  const nomMembre = useMemo(() => Object.fromEntries(membres.map((m) => [m.id, m.nom])) as Record<string, string>, [membres])
+  // Tras guardar en la ficha: todo se relee.
+  const recarregaLlistat = llistat.recarrega
+  const recarrega = useCallback(() => { setVersio((v) => v + 1); recarregaLlistat() }, [recarregaLlistat])
 
-  // --- La página, atada a la clave de los filtros --------------------------------------------
-  const [paginaFiltres, setPaginaFiltres] = useState({ clau: clauArgs, n: 0 })
-  const pagina = paginaFiltres.clau === clauArgs ? paginaFiltres.n : 0
-  const anaAPagina = (n: number) => setPaginaFiltres({ clau: clauArgs, n })
-  const [dades, setDades] = useState<PaginaEspigolades | null>(null)
-  const [carregant, setCarregant] = useState(true)
-  const [errorKey, setErrorKey] = useState<string | null>(null)
-  const peticio = useRef(0)
+  // --- Textos de las opciones, de los chips y de la hoja «Filtres» ---------------------------
+  const textValor = useCallback((dim: string, valor: string | null, etiqueta?: string | null): string => {
+    if (valor === null) return t('pf.sense_valor')
+    if (dim === 'estat') return t(etiquetaEstatOferta(valor as EstadoExcedente).key)
+    if (dim === 'participants') return t(clauFiltreParticipants(valor))
+    return etiqueta || etiquetes[`${dim}:${valor}`] || valor
+  }, [etiquetes, t])
+  const etiquetaDim = useCallback((dim: string) => t(CLAU_DIM_ESPIGOLADES[dim as DimEspigolades] ?? dim), [t])
+  const parts = (x: XipDef): [string, string] =>
+    partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('esp.r_data'), t })
 
-  useEffect(() => {
-    const meva = ++peticio.current
-    if (invertit) { setErrorKey('esp.err_rang'); setCarregant(false); return }
-    setErrorKey(null)
-    setCarregant(true)
-    void carregaEspigolades(JSON.parse(clauArgs) as EspigoladesFiltres, MIDA_PAGINA_ESPIGOLADES, pagina * MIDA_PAGINA_ESPIGOLADES).then((r) => {
-      if (meva !== peticio.current) return
-      if (!r.ok) { setErrorKey(clauErrorEspigolades(r.missatge, r.codi) ?? 'esp.err_carrega'); setDades(null); setCarregant(false); return }
-      // La página se ha quedado más allá del final: a la última.
-      if (r.data.files.length === 0 && pagina > 0 && r.data.total > 0) {
-        setPaginaFiltres({ clau: clauArgs, n: nombrePagines(r.data.total, MIDA_PAGINA_ESPIGOLADES) - 1 })
-        return
-      }
-      setErrorKey(null)
-      setDades(r.data)
-      setCarregant(false)
-    })
-  }, [clauArgs, invertit, pagina, versio])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_ESPIGOLADES, facetes, filtres, { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES }),
+    [facetes, filtres, etiquetaDim, textValor],
+  )
+  const periode = periodeDe(DEF_ESPIGOLADES, fm, 'periode', { t, etiqueta: t('esp.r_data'), rapids: true, avui: avuiLocal() })
+
+  // --- El orden: las columnas para el desplegable y el texto para el fichero -----------------
+  const colsSelector = COLS_ORDRE_ESPIGOLADES.map((c) => ({ col: c.col, etiqueta: t(CLAU_COL_ESPIGOLADES[c.col] ?? c.col) }))
+  const textOrdre = t('ord.opcio', {
+    col: t(CLAU_COL_ESPIGOLADES[ord.ordre.col] ?? ord.ordre.col),
+    dir: t(ord.ordre.dir === 'asc' ? 'ord.asc' : 'ord.desc'),
+  })
+
+  // --- Exportar: todo lo filtrado, en el orden de la tabla ------------------------------------
+  const context = (): ContextExport => ({
+    filtres: fm.xips.map((x) => {
+      const [filtre, valor] = parts(x)
+      return { filtre, valor }
+    }),
+    ordre: textOrdre,
+    generat: new Date(),
+    textos: textosExport(t),
+  })
+  async function totes(): Promise<EspigoladaFila[]> {
+    const files = await carregaTotesEspigolades(filtres, pOrdre)
+    // Una página que falla o más filas que el tope: error (nunca un fichero a medias).
+    if (!files) throw new Error('esp.export')
+    return files
+  }
+  async function exportaExcel(): Promise<number> {
+    const files = await totes()
+    if (files.length === 0) return 0
+    const ctx = context()
+    const def = defExportEspigolades(t)
+    const blob = await blobExcelEspigolades(def, defExportSortidesEspigolades(t), files, ctx)
+    descarregarBlob(nomFitxer(def, 'xlsx', ctx.generat), blob)
+    return files.length
+  }
+  async function exportaPdf(): Promise<number> {
+    const files = await totes()
+    if (files.length === 0) return 0
+    const ctx = context()
+    const def = defExportEspigolades(t)
+    const blob = await blobPdfLlistat(def, files, ctx)
+    descarregarBlob(nomFitxer(def, 'pdf', ctx.generat), blob)
+    return files.length
+  }
+
+  // --- Cuántas columnas caben: del ancho de la zona de la tabla (con el panel abierto, menos) ----
+  const md = usePuntTall('md')
+  const lg = usePuntTall('lg')
+  const xl = usePuntTall('xl')
+  const [refTaula, ampleTaula] = useAmpleElement()
+  const nivell = nivellColumnesEspigolades(ampleTaula, xl ? 3 : lg ? 2 : md ? 1 : 0)
 
   // --- El desglose de las salidas: qué filas están abiertas -----------------------------------
   const [oberts, setOberts] = useState<Set<string>>(new Set())
@@ -128,67 +189,76 @@ export default function PestanyaEspigolades() {
   // --- Lo que se pinta -----------------------------------------------------------------------
   const files = dades?.files ?? []
   const total = dades?.total ?? 0
-  const nPagines = nombrePagines(total, MIDA_PAGINA_ESPIGOLADES)
   const pag = textPagina(pagina, files.length, total, MIDA_PAGINA_ESPIGOLADES)
   const buitKey = filtrat ? 'esp.no_match' : 'esp.buit'
+  const n = dades && !errorKey ? total : null
 
   return (
     <div className="space-y-4" data-testid="esp-pestanya">
       <p className="text-sm text-muted-foreground">{t('esp.subtitle')}</p>
-      <Input type="search" placeholder={t('esp.search')} value={cerca} onChange={(e) => setCerca(e.target.value)}
-        aria-label={t('esp.search')} data-testid="esp-cerca" />
-      <BarraFiltres
-        id="esp"
-        desplegables={[
-          { clau: 'projecte', etiquetaKey: 'esp.f_projecte', opcions: projectes.map((p) => p.id), text: (v: string) => nomProjecte[v] ?? v },
-          { clau: 'responsable', etiquetaKey: 'esp.c_responsable', opcions: membres.map((m) => m.id), text: (v: string) => nomMembre[v] ?? v, cercador: false },
-          { clau: 'productor', etiquetaKey: 'esp.c_productor', opcions: opcions.productors.ids, text: (v: string) => opcions.productors.noms[v] ?? v },
-          { clau: 'comarca', etiquetaKey: 'fl.d_comarca', opcions: opcions.comarques },
-          { clau: 'estat', etiquetaKey: 'esp.c_estat', opcions: [...ESTATS_FILTRE_ESPIGOLADES], text: (v: string) => t(etiquetaEstatOferta(v as EstadoExcedente).key), cercador: false },
-          { clau: 'participants', etiquetaKey: 'esp.c_participants', opcions: [...FILTRE_PARTICIPANTS], text: (v: string) => t(clauFiltreParticipants(v)), cercador: false },
-        ]}
-        valors={f.valors}
-        onValors={f.setValors}
-        rang={{ etiquetaKey: 'esp.c_data', desDe: f.desDe, finsA: f.finsA, onCanvi: f.setRang }}
-        mostrant={total}
-        total={totalSenseFiltres}
-      />
 
-      {errorKey ? (
-        <p className="text-sm text-error" role="alert">{t(errorKey)}</p>
-      ) : !dades ? (
-        <CarregantSeccio files={5} ambCapcalera={false} />
-      ) : (
-        <>
-          <FranjaXifres carregant={carregant} xifres={[
-            { clau: 'esp-espigolades', etiqueta: t('esp.x_espigolades'), valor: nombre(dades.totals.espigolades, 0) },
-            { clau: 'esp-kg', etiqueta: t('esp.x_kg'), valor: `${kg(dades.totals.kg_total)} kg` },
-            { clau: 'esp-kg-canalitzats', etiqueta: t('esp.x_kg_canalitzats'), valor: `${kg(dades.totals.kg_canalitzats)} kg` },
-            { clau: 'esp-kg-conciliats', etiqueta: t('esp.x_kg_conciliats'), valor: `${kg(dades.totals.kg_conciliats)} kg` },
-            { clau: 'esp-participants', etiqueta: t('esp.x_participants'), valor: nombre(dades.totals.participants_totals, 0) },
-            { clau: 'esp-sense-participants', etiqueta: t('esp.x_sense_participants'), valor: nombre(dades.totals.sense_participants, 0) },
-          ]} />
-          <TaulaEspigolades files={files} buitKey={buitKey} carregant={carregant} oberts={oberts} onDesplega={desplega}
-            onObre={(x) => dialeg.obre({ espigolada: x.excedente_id })} />
-          {total > MIDA_PAGINA_ESPIGOLADES && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2" data-testid="esp-paginacio">
-              <span className="text-sm text-muted-foreground tabular-nums" aria-live="polite">
-                {t('off.pag_rang', { a: pag.a, b: pag.b, total: pag.total })}
-              </span>
-              <div className="flex gap-2">
-                <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina === 0 || carregant}
-                  onClick={() => anaAPagina(pagina - 1)}>
-                  <ChevronLeft className="size-4" aria-hidden /> {t('off.pag_anterior')}
-                </Button>
-                <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina >= nPagines - 1 || carregant}
-                  onClick={() => anaAPagina(pagina + 1)}>
-                  {t('off.pag_seguent')} <ChevronRight className="size-4" aria-hidden />
-                </Button>
-              </div>
-            </div>
+      <LlistatAmbFiltres
+        id="esp-pf"
+        clauPanell={CLAU_FILTRES}
+        fm={fm}
+        seccions={seccions}
+        carregantFacetes={carregantFacetes}
+        textXip={(x) => textXipDe(x, parts(x))}
+        periodes={[periode]}
+        cerca={{ placeholder: t('esp.search'), testid: 'esp-cerca' }}
+        n={n}
+        total={totalSenseFiltres}
+        textResultats={t('esp.veure_resultats', { n: total })}
+        eines={(
+          <>
+            <BotonsExporta n={n} ambFiltres={filtrat} onExcel={exportaExcel} onPdf={exportaPdf} />
+            {/* Si hay columnas escondidas (y sus flechas con ellas), el orden también por desplegable. */}
+            {nivell < 3 && (
+              <SelectorOrdre id="esp-ordre" cols={colsSelector} ordre={ord.ordre} onCanvi={ord.posa}
+                perDefecte={ORDRE_PER_DEFECTE_ESPIGOLADES} className="w-full sm:w-auto" />
+            )}
+          </>
+        )}
+      >
+        <div ref={refTaula} className="min-w-0 space-y-3">
+          {errorKey ? (
+            <p className="text-sm text-error" role="alert">{t(errorKey)}</p>
+          ) : !dades ? (
+            <CarregantSeccio files={5} ambCapcalera={false} />
+          ) : (
+            <>
+              <FranjaXifres contenidor carregant={carregant} xifres={[
+                { clau: 'esp-espigolades', etiqueta: t('esp.x_espigolades'), valor: nombre(dades.totals.espigolades, 0) },
+                { clau: 'esp-kg', etiqueta: t('esp.x_kg'), valor: `${kg(dades.totals.kg_total)} kg` },
+                { clau: 'esp-kg-canalitzats', etiqueta: t('esp.x_kg_canalitzats'), valor: `${kg(dades.totals.kg_canalitzats)} kg` },
+                { clau: 'esp-kg-conciliats', etiqueta: t('esp.x_kg_conciliats'), valor: `${kg(dades.totals.kg_conciliats)} kg` },
+                { clau: 'esp-participants', etiqueta: t('esp.x_participants'), valor: nombre(dades.totals.participants_totals, 0) },
+                { clau: 'esp-sense-participants', etiqueta: t('esp.x_sense_participants'), valor: nombre(dades.totals.sense_participants, 0) },
+              ]} />
+              <TaulaEspigolades files={files} buitKey={buitKey} carregant={carregant} oberts={oberts} onDesplega={desplega}
+                ordre={ord.ordre} onAlterna={ord.alterna} nivell={nivell}
+                onObre={(x) => dialeg.obre({ espigolada: x.excedente_id })} />
+              {total > MIDA_PAGINA_ESPIGOLADES && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2" data-testid="esp-paginacio">
+                  <span className="text-sm text-muted-foreground tabular-nums" aria-live="polite">
+                    {t('off.pag_rang', { a: pag.a, b: pag.b, total: pag.total })}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina === 0 || carregant}
+                      onClick={() => anaAPagina(pagina - 1)}>
+                      <ChevronLeft className="size-4" aria-hidden /> {t('off.pag_anterior')}
+                    </Button>
+                    <Button variant="outline" className="h-11 shrink-0 whitespace-nowrap md:h-8" disabled={pagina >= nPagines - 1 || carregant}
+                      onClick={() => anaAPagina(pagina + 1)}>
+                      {t('off.pag_seguent')} <ChevronRight className="size-4" aria-hidden />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+      </LlistatAmbFiltres>
 
       <DialegEspigolada excedenteId={oberta} onTanca={dialeg.tanca} onCanvi={recarrega} />
     </div>

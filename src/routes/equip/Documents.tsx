@@ -18,9 +18,16 @@
 //     veredicto; el veredicto lo da la ficha del albarán al abrir la conciliación.
 //
 // «Signatures» (05-11-2026) sustituye a la vacía «Enllaços caducats»: la firma de la
-// contraparte de cada documento firmable (`v_signatures_bandeja`), con un filtro —pendents,
-// rebudes (por defecto: lo que espera al super_admin), tancades—. Fail-soft: si la vista no
-// responde, la pestaña sale vacía y el resto de la bandeja sigue.
+// contraparte de cada documento firmable (`v_signatures_bandeja`). Fail-soft: si la vista no
+// responde, la pestaña sale vacía y el resto de la bandeja sigue. Desde los filtros unificados
+// (01-12-2026) su filtro va en el panel lateral (`LlistatAmbFiltres`): estado de la firma
+// —multiselección y YA NO OBLIGATORIO; nace en «rebudes, per tancar», lo que espera al
+// super_admin, como chip que «Neteja-ho tot» quita—, tipo de documento, vía y periodo. Se
+// recuerda en este navegador (`equip-documents-signatures`). El buscador de la bandeja (arriba)
+// vale también para esta pestaña, así que el panel no lleva otro.
+//
+// Todas las tablas ordenan por columna (`CapOrdenable`, y «Ordena» en móvil); el orden de
+// entrada es el de siempre en cada una.
 //
 // «Enviaments» (deuda §12.25) lee `documento_envios`, que `sendEmail()` escribe con
 // `service_role` desde julio y que **no leía ninguna pantalla**: un correo rechazado por
@@ -49,22 +56,31 @@ import BotoIcona from '../../components/BotoIcona'
 import { FilaClicable, TitolFila } from '../../components/FilaClicable'
 import { filtraCerca } from '../../lib/cerca'
 import { useCerca } from '../../hooks/useCerca'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useOrdreTaula, type OrdreTaula } from '../../hooks/useOrdreTaula'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, periodeDe, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
+import { etiquetaTipusDocument } from '../../lib/documentsPanell'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre, { type ColSelectorOrdre } from '../../components/taula/SelectorOrdre'
 import { useDescarregaDocument } from '../../hooks/useDescarregaDocument'
 import { carregaBandejaSignatures, reenviarDocument } from '../../lib/documents'
 import { useConfirmaEnviament } from '../../components/DialegEnviament'
 import AccionsSignatura from '../../components/AccionsSignatura'
 import BadgeSignatura from '../../components/BadgeSignatura'
-import Desplegable from '../../components/Desplegable'
 import { rutaSignatura } from '../../components/equip/CuaSignatures'
 import { clauVia } from '../../lib/signatures'
 import { estilEstatAlbara } from '../../lib/albarans'
-import { dataCurta, dataHora, kg } from '../../lib/format'
+import { avuiLocal, dataCurta, dataHora, kg } from '../../lib/format'
 import type { AlbaranBandeja } from '../../lib/albarans'
-import type { Documento, DocumentoEstado, EstatSignatura, SignaturaBandeja } from '../../types'
+import type { Documento, DocumentoEstado, DocumentoTipo, SignaturaBandeja } from '../../types'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -184,6 +200,94 @@ function senseResposta(d: Fila): boolean {
   return d.estado === 'error' && d.intentos === 0
 }
 
+// ---------------------------------------------------------------------------
+// Orden de las tablas (01-12-2026). El de entrada, el de siempre en cada una: cuando ninguna
+// columna lo enseña, una columna que no existe (`DEFECTE`: `ordenaFiles` deja el orden original).
+// ---------------------------------------------------------------------------
+
+const DEFECTE: Ordre = { col: 'defecte', dir: 'asc' }
+
+/** Los documentos: como llegan (emisión más reciente primero), que es la columna «Data». */
+const ORDRE_DOCS: Ordre = { col: 'data', dir: 'desc' }
+const COLS_DOCS: ColOrdre<Fila>[] = [
+  { col: 'numero', tipus: 'text', valor: (d) => d.numero_completo },
+  { col: 'tipus', tipus: 'text', valor: (d) => d.tipo },
+  { col: 'subtipus', tipus: 'text', valor: (d) => d.subtipo },
+  { col: 'versio', tipus: 'nombre', valor: (d) => d.version },
+  { col: 'mode', tipus: 'text', valor: (d) => d.modo },
+  { col: 'estat', tipus: 'text', valor: (d) => d.estado },
+  { col: 'data', tipus: 'data', valor: (d) => d.emitido_at },
+]
+
+/** «Per conciliar»: quien más lleva esperando, primero (es quien bloquea el cierre anual). */
+const ORDRE_CONCILIAR: Ordre = { col: 'espera', dir: 'desc' }
+const COLS_ALBARANS: ColOrdre<AlbaranBandeja>[] = [
+  { col: 'numero', tipus: 'text', valor: (a) => a.numero_completo },
+  { col: 'tipus', tipus: 'text', valor: (a) => a.tipo },
+  { col: 'producte', tipus: 'text', valor: (a) => a.producto },
+  { col: 'kg', tipus: 'nombre', valor: (a) => a.kg_confirmados ?? a.kg_neto ?? a.kg_previstos },
+  { col: 'estat', tipus: 'text', valor: (a) => a.estado },
+  { col: 'espera', tipus: 'nombre', valor: (a) => a.dias_esperando },
+]
+
+const COLS_ENVIAMENTS: ColOrdre<Enviament>[] = [
+  { col: 'data', tipus: 'data', valor: (e) => e.enviado_at ?? e.created_at },
+  { col: 'desti', tipus: 'text', valor: (e) => e.destinatario },
+  { col: 'proposit', tipus: 'text', valor: (e) => e.proposito },
+  { col: 'funcio', tipus: 'text', valor: (e) => e.funcion },
+  { col: 'estat', tipus: 'text', valor: (e) => e.estado },
+]
+
+/** La fecha que enseña una firma: cierre › firma › emisión. */
+function dataSignatura(x: SignaturaBandeja): string {
+  return x.tancat_at ?? x.signat_at ?? x.emitido_at
+}
+
+const ESTATS_SIG = ['signat', 'pendent', 'tancat'] as const
+const COLS_SIGNATURES: ColOrdre<SignaturaBandeja>[] = [
+  { col: 'numero', tipus: 'text', valor: (x) => x.numero_completo },
+  { col: 'org', tipus: 'text', valor: (x) => x.org_nom },
+  { col: 'via', tipus: 'text', valor: (x) => x.via },
+  { col: 'estat', tipus: 'nombre', primer: 'asc', valor: (x) => ESTATS_SIG.indexOf(x.estat) },
+  { col: 'data', tipus: 'data', valor: dataSignatura },
+]
+
+// ---------------------------------------------------------------------------
+// Filtros de «Signatures» (panel lateral)
+// ---------------------------------------------------------------------------
+
+/** Lo recordado en este navegador (`redestina-filtres:equip-documents-signatures:v2`). */
+const CLAU_FILTRES_SIG = 'equip-documents-signatures'
+/** Desde este ancho del contenedor (`@xl` = 36rem) la tabla de firmas enseña todas sus columnas. */
+const AMPLE_TOTES_SIG = 576
+
+/**
+ * Sin buscador propio (vale el de la bandeja). El estado nace en «rebudes, per tancar», lo que
+ * enseñaba la pestaña antes de los filtros unificados y lo que cuenta su pestaña.
+ */
+const DEF_SIGNATURES: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_SIG },
+    { clau: 'tipus', tipus: 'tancada', valors: ['CD', 'CR', 'REC', 'ENT', 'CONV'] },
+    { clau: 'via', tipus: 'tancada', valors: ['canvas', 'pujat', 'correu'], ambNull: true },
+  ],
+  cerca: false,
+  perDefecte: { estat: ['signat'] },
+}
+
+const DEF_CLIENT_SIG: DefClient<SignaturaBandeja> = {
+  dims: [
+    { clau: 'estat', valor: (x) => x.estat },
+    { clau: 'tipus', valor: (x) => x.tipo },
+    { clau: 'via', valor: (x) => x.via },
+  ],
+  rangs: [{ clau: 'periode', data: dataSignatura }],
+}
+
+const ETIQUETA_DIM_SIG: Record<string, string> = {
+  estat: 'doc.f_sig_estat', tipus: 'doc.c_type', via: 'doc.c_via',
+}
+
 /**
  * Lo que una columna escondida por ancho deja de enseñar, en una línea bajo el dato
  * principal de la fila (criterio de las tablas, 03-11-2026, AGENTS.md §2). Cada pieza dice
@@ -195,17 +299,24 @@ function senseResposta(d: Fila): boolean {
  */
 type Peca = { text: ReactNode; fins: 'md' | 'lg' | 'xl' }
 const AMAGA: Record<Peca['fins'], string> = { md: 'md:hidden', lg: 'lg:hidden', xl: 'xl:hidden' }
+/**
+ * Lo mismo por ancho del CONTENEDOR (`@container`), para la tabla que comparte fila con el panel
+ * de filtros («Signatures»): abierto, se come 256 px que la ventana no ve. Lo de `md` va desde
+ * `@lg` (32rem: la vía, la fecha y las cuatro acciones en fila no caben en menos), `lg` desde `@xl`.
+ */
+const AMAGA_CONTENIDOR: Record<Peca['fins'], string> = { md: '@lg:hidden', lg: '@xl:hidden', xl: '@4xl:hidden' }
 const RANG: Record<Peca['fins'], number> = { xl: 0, lg: 1, md: 2 }
 
-function Secundari({ peces }: { peces: Peca[] }) {
+function Secundari({ peces, contenidor = false }: { peces: Peca[]; contenidor?: boolean }) {
   const visibles = peces
     .filter((p) => p.text !== null && p.text !== undefined && p.text !== '')
     .sort((a, b) => RANG[a.fins] - RANG[b.fins])
   if (visibles.length === 0) return null
+  const AMAGA_ = contenidor ? AMAGA_CONTENIDOR : AMAGA
   return (
-    <span className={cn('block text-xs text-muted-foreground', AMAGA[visibles[0].fins])}>
+    <span className={cn('block text-xs text-muted-foreground', AMAGA_[visibles[0].fins])}>
       {visibles.map((p, i) => (
-        <span key={i} className={AMAGA[p.fins]}>{i > 0 && ' · '}{p.text}</span>
+        <span key={i} className={AMAGA_[p.fins]}>{i > 0 && ' · '}{p.text}</span>
       ))}
     </span>
   )
@@ -232,7 +343,14 @@ export default function Documents() {
   const { pregunta, dialeg } = useConfirmaEnviament()
   // La firma de la contraparte de cada documento firmable (circuito de firma, 05-11-2026).
   const [signatures, setSignatures] = useState<SignaturaBandeja[]>([])
-  const [filtreSig, setFiltreSig] = useState<EstatSignatura>('signat')
+  const fmSig = useFiltresMultiples(CLAU_FILTRES_SIG, DEF_SIGNATURES)
+  const [refSig, ampleSig] = useAmpleElement()
+  // El orden de cada tabla (las dos de documentos comparten el suyo).
+  const ordDocs = useOrdreTaula({ cols: COLS_DOCS, perDefecte: ORDRE_DOCS })
+  const ordConciliar = useOrdreTaula({ cols: COLS_ALBARANS, perDefecte: ORDRE_CONCILIAR })
+  const ordDiscrepancia = useOrdreTaula({ cols: COLS_ALBARANS, perDefecte: DEFECTE })
+  const ordEnviaments = useOrdreTaula({ cols: COLS_ENVIAMENTS, perDefecte: DEFECTE })
+  const ordSignatures = useOrdreTaula({ cols: COLS_SIGNATURES, perDefecte: DEFECTE })
 
   const carrega = useCallback(async () => {
     // ⚠️ La lista de columnas va en UN literal: partida, supabase-js pierde el tipo de
@@ -355,10 +473,9 @@ export default function Documents() {
   const { perConciliar, ambDiscrepancia } = useMemo(() => {
     const filtrats = filtraCerca(albarans, q, (a) => [a.numero_completo, a.tipo, a.id_excedente, a.producto])
     return {
-      // Quien más lleva esperando, primero: es quien bloquea el cierre anual de su donante.
+      // El orden (quien más lleva esperando, primero) lo pone la tabla: `ORDRE_CONCILIAR`.
       perConciliar: filtrats
-        .filter((a) => a.estado === 'entregado' || a.estado === 'confirmado')
-        .sort((x, y) => (y.dias_esperando ?? 0) - (x.dias_esperando ?? 0)),
+        .filter((a) => a.estado === 'entregado' || a.estado === 'confirmado'),
       ambDiscrepancia: filtrats.filter((a) =>
         a.rechazo !== 'cap'
         || (a.kg_confirmados != null && a.kg_neto != null
@@ -390,22 +507,40 @@ export default function Documents() {
   // acciones; lo demás va bajo el dato principal (`Secundari`) hasta que su columna cabe—,
   // títulos centrados y acciones en iconos con tooltip, apiladas en móvil.
 
-  function taula(llista: Fila[], buitKey: string) {
-    if (llista.length === 0) {
+  /** Una cabecera que ordena con el orden `o`. */
+  function cap(o: OrdreTaula, col: string, text: string, className?: string) {
+    return <CapOrdenable col={col} ordre={o.ordre} onAlterna={o.alterna} className={className}>{text}</CapOrdenable>
+  }
+
+  /** «Ordena» del móvil (las columnas escondidas no tienen flecha). */
+  function selector(id: string, o: OrdreTaula, perDefecte: Ordre, cols: ColSelectorOrdre[], className = 'w-full md:hidden') {
+    return <SelectorOrdre id={id} className={className} ordre={o.ordre} onCanvi={o.posa} perDefecte={perDefecte} cols={cols} />
+  }
+
+  function taula(llistaSenseOrdre: Fila[], buitKey: string, idSelector: string) {
+    if (llistaSenseOrdre.length === 0) {
       return <p className="text-sm text-muted-foreground">{t(buitKey)}</p>
     }
+    const llista = ordenaFiles(llistaSenseOrdre, COLS_DOCS, ordDocs.ordre)
     // Móvil: número, estado y acciones. `md`: + tipo y fecha. `lg`: + modo. `xl`: todo.
     return (
+      <>
+      {selector(idSelector, ordDocs, ORDRE_DOCS, [
+        { col: 'numero', etiqueta: t('doc.c_number') },
+        { col: 'estat', etiqueta: t('doc.c_status') },
+        { col: 'data', etiqueta: t('doc.c_date') },
+        { col: 'tipus', etiqueta: t('doc.c_type') },
+      ])}
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{t('doc.c_number')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('doc.c_type')}</TableHead>
-            <TableHead className="hidden xl:table-cell">{t('doc.c_subtype')}</TableHead>
-            <TableHead className="hidden xl:table-cell">{t('doc.c_version')}</TableHead>
-            <TableHead className="hidden lg:table-cell">{t('doc.c_mode')}</TableHead>
-            <TableHead>{t('doc.c_status')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('doc.c_date')}</TableHead>
+            {cap(ordDocs, 'numero', t('doc.c_number'))}
+            {cap(ordDocs, 'tipus', t('doc.c_type'), 'hidden md:table-cell')}
+            {cap(ordDocs, 'subtipus', t('doc.c_subtype'), 'hidden xl:table-cell')}
+            {cap(ordDocs, 'versio', t('doc.c_version'), 'hidden xl:table-cell')}
+            {cap(ordDocs, 'mode', t('doc.c_mode'), 'hidden lg:table-cell')}
+            {cap(ordDocs, 'estat', t('doc.c_status'))}
+            {cap(ordDocs, 'data', t('doc.c_date'), 'hidden md:table-cell')}
             <TableHead className="w-15 md:w-30">
               <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
             </TableHead>
@@ -493,23 +628,33 @@ export default function Documents() {
           })}
         </TableBody>
       </Table>
+      </>
     )
   }
 
   /** Tabla mínima de albaranes: número, tipo, kilos, estado y el enlace a su ficha. */
-  function taulaAlbarans(llista: AlbaranBandeja[], buitKey: string) {
-    if (llista.length === 0) return <p className="text-sm text-muted-foreground">{t(buitKey)}</p>
+  function taulaAlbarans(llistaSenseOrdre: AlbaranBandeja[], buitKey: string, o: OrdreTaula, perDefecte: Ordre, idSelector: string) {
+    if (llistaSenseOrdre.length === 0) return <p className="text-sm text-muted-foreground">{t(buitKey)}</p>
+    const llista = ordenaFiles(llistaSenseOrdre, COLS_ALBARANS, o.ordre)
     // Móvil: número, estado y acción. `md`: + tipo y kilos. `lg`: + espera. `xl`: + producto.
     return (
+      <>
+      {selector(idSelector, o, perDefecte, [
+        { col: 'numero', etiqueta: t('alb.c_number') },
+        { col: 'estat', etiqueta: t('alb.c_status') },
+        { col: 'espera', etiqueta: t('alb.c_waiting') },
+        { col: 'kg', etiqueta: t('alb.c_kg') },
+        { col: 'tipus', etiqueta: t('alb.c_type') },
+      ])}
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{t('alb.c_number')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('alb.c_type')}</TableHead>
-            <TableHead className="hidden xl:table-cell">{t('alb.c_product')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('alb.c_kg')}</TableHead>
-            <TableHead>{t('alb.c_status')}</TableHead>
-            <TableHead className="hidden lg:table-cell">{t('alb.c_waiting')}</TableHead>
+            {cap(o, 'numero', t('alb.c_number'))}
+            {cap(o, 'tipus', t('alb.c_type'), 'hidden md:table-cell')}
+            {cap(o, 'producte', t('alb.c_product'), 'hidden xl:table-cell')}
+            {cap(o, 'kg', t('alb.c_kg'), 'hidden md:table-cell')}
+            {cap(o, 'estat', t('alb.c_status'))}
+            {cap(o, 'espera', t('alb.c_waiting'), 'hidden lg:table-cell')}
             <TableHead className="w-15 md:w-22">
               <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
             </TableHead>
@@ -557,6 +702,7 @@ export default function Documents() {
           })}
         </TableBody>
       </Table>
+      </>
     )
   }
 
@@ -569,25 +715,33 @@ export default function Documents() {
         </p>
       )
     }
+    const llista = ordenaFiles(enviamentsFiltrats, COLS_ENVIAMENTS, ordEnviaments.ordre)
     // Móvil: destinatario, estado y acción. `md`: + fecha. `lg`: + propósito y documento.
     // `xl`: + función.
     return (
+      <>
+      {selector('doc-ordre-enviaments', ordEnviaments, DEFECTE, [
+        { col: 'desti', etiqueta: t('doc.c_to') },
+        { col: 'estat', etiqueta: t('doc.c_status') },
+        { col: 'data', etiqueta: t('doc.c_date') },
+        { col: 'proposit', etiqueta: t('doc.c_purpose') },
+      ])}
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="hidden md:table-cell">{t('doc.c_date')}</TableHead>
-            <TableHead>{t('doc.c_to')}</TableHead>
-            <TableHead className="hidden lg:table-cell">{t('doc.c_purpose')}</TableHead>
-            <TableHead className="hidden xl:table-cell">{t('doc.c_function')}</TableHead>
+            {cap(ordEnviaments, 'data', t('doc.c_date'), 'hidden md:table-cell')}
+            {cap(ordEnviaments, 'desti', t('doc.c_to'))}
+            {cap(ordEnviaments, 'proposit', t('doc.c_purpose'), 'hidden lg:table-cell')}
+            {cap(ordEnviaments, 'funcio', t('doc.c_function'), 'hidden xl:table-cell')}
             <TableHead className="hidden lg:table-cell">{t('doc.c_document')}</TableHead>
-            <TableHead>{t('doc.c_status')}</TableHead>
+            {cap(ordEnviaments, 'estat', t('doc.c_status'))}
             <TableHead className="w-15 md:w-22">
               <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
             </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {enviamentsFiltrats.map((e) => {
+          {llista.map((e) => {
             const numero = e.documento_id ? numeroPerDocument.get(e.documento_id) : null
             const proposit = CLAU_PROPOSIT[e.proposito] ? t(CLAU_PROPOSIT[e.proposito]) : e.proposito
             const quan = dataHora(e.enviado_at ?? e.created_at)
@@ -644,39 +798,70 @@ export default function Documents() {
           })}
         </TableBody>
       </Table>
+      </>
     )
   }
 
   // Un CONV «pendent» no espera nada de nadie (se firma por su circuito): no es un pendiente.
-  const signaturesFiltrades = useMemo(() => filtraCerca(
-    signatures.filter((x) => x.estat === filtreSig && (x.estat !== 'pendent' || x.admet_canvas)),
+  // Primero el buscador de la bandeja; después, los filtros del panel con sus contadores.
+  const signaturesBase = useMemo(() => filtraCerca(
+    signatures.filter((x) => x.estat !== 'pendent' || x.admet_canvas),
     q, (x) => [x.numero_completo, x.tipo, x.org_nom, x.signant_nom],
-  ), [signatures, filtreSig, q])
+  ), [signatures, q])
+  const { files: signaturesFiltrades, facetes: facetesSig } = useMemo(
+    () => calculaFacetes(signaturesBase, DEF_CLIENT_SIG, DEF_SIGNATURES, fmSig.filtres),
+    [signaturesBase, fmSig.filtres],
+  )
+
+  // Los textos del panel y de los chips de «Signatures».
+  const etiquetaSig = useCallback((dim: string) => t(ETIQUETA_DIM_SIG[dim] ?? dim), [t])
+  const textValorSig = useCallback((dim: string, valor: string | null): string => {
+    if (dim === 'via') return valor === null ? t('doc.f_sig_sense_via') : t(clauVia(valor as NonNullable<SignaturaBandeja['via']>))
+    if (valor === null) return t('pf.sense_valor')
+    if (dim === 'estat') return t(`doc.f_sig_${valor}`)
+    if (dim === 'tipus') return t(etiquetaTipusDocument(valor as DocumentoTipo))
+    return valor
+  }, [t])
+  const seccionsSig = useMemo(
+    () => seccionsDe(DEF_SIGNATURES, facetesSig, fmSig.filtres, { etiqueta: etiquetaSig, text: textValorSig, obertes: ['estat'] }),
+    [facetesSig, fmSig.filtres, etiquetaSig, textValorSig],
+  )
+  const textXipSig = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta: etiquetaSig, text: textValorSig, etiquetaRang: () => t('doc.c_date'), t }))
+  const periodeSig = periodeDe(DEF_SIGNATURES, fmSig, 'periode', { t, etiqueta: t('doc.c_date'), rapids: true, avui: avuiLocal() })
+
+  /** Sin filas: con un solo estado marcado (y nada más), su frase de siempre; si no, la genérica. */
+  function buitSignatures(): string {
+    const estats = Array.isArray(fmSig.filtres.estat) ? fmSig.filtres.estat : []
+    if (fmSig.actius === 1 && estats.length === 1 && estats[0]) return t(`doc.empty_sig_${estats[0]}`)
+    return t(signaturesBase.length === 0 ? 'doc.empty_sig' : 'doc.no_match_sig')
+  }
 
   /** La firma de cada documento: quién, por dónde, cuándo y qué se puede hacer. */
   function taulaSignatures() {
     if (signaturesFiltrades.length === 0) {
-      return <p className="text-sm text-muted-foreground">{t(`doc.empty_sig_${filtreSig}`)}</p>
+      return <p className="text-sm text-muted-foreground" data-testid="doc-sig-buit">{buitSignatures()}</p>
     }
+    const llista = ordenaFiles(signaturesFiltrades, COLS_SIGNATURES, ordSignatures.ordre)
     // Móvil: número (con la organización debajo), estado y acciones. `md`: + vía y fecha.
     return (
-      <Table>
+      <Table data-testid="doc-taula-signatures">
         <TableHeader>
           <TableRow>
-            <TableHead>{t('doc.c_number')}</TableHead>
-            <TableHead className="hidden lg:table-cell">{t('doc.c_org')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('doc.c_via')}</TableHead>
-            <TableHead>{t('doc.c_status')}</TableHead>
-            <TableHead className="hidden md:table-cell">{t('doc.c_date')}</TableHead>
-            <TableHead className="w-15 md:w-36">
-              <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
+            {cap(ordSignatures, 'numero', t('doc.c_number'))}
+            {cap(ordSignatures, 'org', t('doc.c_org'), 'hidden @xl:table-cell')}
+            {cap(ordSignatures, 'via', t('doc.c_via'), 'hidden @lg:table-cell')}
+            {cap(ordSignatures, 'estat', t('doc.c_status'))}
+            {cap(ordSignatures, 'data', t('doc.c_date'), 'hidden @lg:table-cell')}
+            <TableHead className="w-15 @lg:w-36">
+              <span className="sr-only @lg:not-sr-only">{t('doc.c_actions')}</span>
             </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {signaturesFiltrades.map((x) => {
+          {llista.map((x) => {
             const ruta = rutaSignatura(x)
-            const quan = dataCurta(x.tancat_at ?? x.signat_at ?? x.emitido_at)
+            const quan = dataCurta(dataSignatura(x))
             const via = x.via ? t(clauVia(x.via)) : null
             return (
               <FilaClicable key={x.documento_id} data-testid="fila-signatura"
@@ -685,7 +870,7 @@ export default function Documents() {
                   {ruta
                     ? <Link to={ruta} className="font-medium text-primary tabular-nums hover:underline">{x.numero_completo}</Link>
                     : <TitolFila onObre={() => void descarregador.mostra(x.documento_id)} className="tabular-nums">{x.numero_completo}</TitolFila>}
-                  <Secundari peces={[
+                  <Secundari contenidor peces={[
                     { text: x.org_nom, fins: 'lg' },
                     { text: via, fins: 'md' },
                     { text: quan, fins: 'md' },
@@ -694,16 +879,16 @@ export default function Documents() {
                     <Badge className="mt-1 bg-coral-suave text-coral-texto">{t('doc.mode_test')}</Badge>
                   )}
                 </TableCell>
-                <TableCell className="hidden text-muted-foreground lg:table-cell">{x.org_nom ?? '—'}</TableCell>
-                <TableCell className="hidden text-center text-muted-foreground md:table-cell">{via ?? '—'}</TableCell>
+                <TableCell className="hidden text-muted-foreground @xl:table-cell">{x.org_nom ?? '—'}</TableCell>
+                <TableCell className="hidden text-center text-muted-foreground @lg:table-cell">{via ?? '—'}</TableCell>
                 <TableCell className="text-center">
                   <BadgeSignatura estat={x.estat} perspectiva="equip" />
                 </TableCell>
-                <TableCell className="hidden text-center whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">
+                <TableCell className="hidden text-center whitespace-nowrap tabular-nums text-muted-foreground @lg:table-cell">
                   {quan}
                 </TableCell>
                 <TableCell>
-                  <div className="flex flex-col items-center justify-center gap-1 md:flex-row">
+                  <div className="flex flex-col items-center justify-center gap-1 @lg:flex-row">
                     <BotoIcona
                       icona={FileText}
                       etiqueta={t('doc.a_view_pdf')}
@@ -754,7 +939,7 @@ export default function Documents() {
           <Tabs defaultValue={pestanyaInicial}>
             {/* Las tres etiquetas no caben a 360 px: la lista scrollea ella sola en vez
                 de empujar la página entera hacia la derecha. */}
-            <div className="-mx-1 overflow-x-auto px-1">
+            <div className="min-w-0 overflow-x-auto">
               <TabsList>
                 <TabsTrigger value="tots">{t('doc.tab_all', { n: tots.length })}</TabsTrigger>
                 <TabsTrigger value="error">{t('doc.tab_error', { n: ambError.length })}</TabsTrigger>
@@ -766,22 +951,22 @@ export default function Documents() {
             </div>
 
             <TabsContent value="tots" className="space-y-2">
-              {taula(tots, buitKey)}
+              {taula(tots, buitKey, 'doc-ordre-tots')}
             </TabsContent>
 
             <TabsContent value="error" className="space-y-2">
               <p className="text-sm text-muted-foreground">{t('doc.error_hint')}</p>
-              {taula(ambError, 'doc.empty_error')}
+              {taula(ambError, 'doc.empty_error', 'doc-ordre-error')}
             </TabsContent>
 
             <TabsContent value="conciliar" className="space-y-2">
               <p className="text-sm text-muted-foreground">{t('doc.hint_toreconcile')}</p>
-              {taulaAlbarans(perConciliar, 'doc.empty_toreconcile')}
+              {taulaAlbarans(perConciliar, 'doc.empty_toreconcile', ordConciliar, ORDRE_CONCILIAR, 'doc-ordre-conciliar')}
             </TabsContent>
 
             <TabsContent value="discrepancia" className="space-y-2">
               <p className="text-sm text-muted-foreground">{t('doc.hint_mismatch')}</p>
-              {taulaAlbarans(ambDiscrepancia, 'doc.empty_mismatch')}
+              {taulaAlbarans(ambDiscrepancia, 'doc.empty_mismatch', ordDiscrepancia, DEFECTE, 'doc-ordre-discrepancia')}
             </TabsContent>
 
             <TabsContent value="enviaments" className="space-y-2">
@@ -799,16 +984,25 @@ export default function Documents() {
 
             <TabsContent value="signatures" className="space-y-3">
               <p className="text-sm text-muted-foreground">{t('doc.hint_signatures')}</p>
-              <div className="space-y-1.5 sm:max-w-xs">
-                <Label htmlFor="doc-filtre-sig">{t('doc.f_sig')}</Label>
-                <Desplegable
-                  id="doc-filtre-sig"
-                  value={filtreSig}
-                  onChange={(v) => setFiltreSig(v as EstatSignatura)}
-                  opcions={(['signat', 'pendent', 'tancat'] as const).map((e) => ({ valor: e, text: t(`doc.f_sig_${e}`) }))}
-                />
-              </div>
-              {taulaSignatures()}
+              <LlistatAmbFiltres
+                id="doc-sig-pf"
+                clauPanell={CLAU_FILTRES_SIG}
+                fm={fmSig}
+                seccions={seccionsSig}
+                textXip={textXipSig}
+                periodes={[periodeSig]}
+                n={signaturesFiltrades.length}
+                total={signaturesBase.length}
+                eines={ampleSig > 0 && ampleSig < AMPLE_TOTES_SIG && selector('doc-ordre-signatures', ordSignatures, DEFECTE, [
+                  { col: 'numero', etiqueta: t('doc.c_number') },
+                  { col: 'estat', etiqueta: t('doc.c_status') },
+                  { col: 'data', etiqueta: t('doc.c_date') },
+                  { col: 'via', etiqueta: t('doc.c_via') },
+                  { col: 'org', etiqueta: t('doc.c_org') },
+                ], 'w-full min-w-0 sm:w-72')}
+              >
+                <div ref={refSig} className="@container">{taulaSignatures()}</div>
+              </LlistatAmbFiltres>
             </TabsContent>
           </Tabs>
         )}

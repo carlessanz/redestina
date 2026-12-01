@@ -1,6 +1,6 @@
 // «Interaccions i seguiment» (proceso 1.2 del cliente, 25-11-2026): la sección del equipo
 // `/equip/interaccions`, sobre las MISMAS filas de `notes_internes` que el hilo de la ficha.
-// Solo contra el CLON LOCAL y en escritorio (la barra de filtros de móvil va plegada). Crea su
+// Solo contra el CLON LOCAL y en escritorio (en móvil el panel de filtros es una hoja). Crea su
 // propia entidad productora con un lugar de recogida y la borra al acabar con
 // `borrar_ficha_completa()` (las interacciones se van con la organización: `on delete cascade`).
 //
@@ -8,13 +8,22 @@
 //   1. La Dinamitzadora (cuenta `equip`) añade desde la sección, en el diálogo «Afegir
 //      interacció», una interacción de Prospecció con próximo paso y previsión de producto (en uno
 //      de los lugares de la ficha). Sale en Pendents y en Previsions; en la base, todo en su sitio.
-//   2. Los filtros por tipo y por producto: la otra interacción (sin previsión) no pasa el de
-//      producto, y un tipo que no tiene deja la tabla vacía.
+//   2. Los filtros del panel unificado (plegado de entrada): producto y tipo con su chip, el
+//      recuento y los contadores de las pestañas coherentes; el segundo rango (la previsión).
+//   2b. El orden por columna en los dos sentidos (`aria-sort`), que vuelve al de la vista al
+//      cambiarla, y la exportación a Excel: confirmación de uso interno, fichero `US-INTERN-…`
+//      con la marca en la primera fila y exactamente las filas filtradas.
 //   3. «Fet» con resultado: la fila sale de Pendents y en el Historial lleva su resultado y el
 //      estado «Fet»; la ficha de la entidad (Gestió interna) enseña lo mismo.
 
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import readXlsxFile from 'read-excel-file/node'
 import { expect, test, type Page } from '@playwright/test'
-import { entra, motiuSaltClon, sql, sqlCom, tria, triaCercador } from './ajuda'
+import {
+  entra, marcaFiltre, motiuSaltClon, obreFiltres, ordenaPer, sql, sqlCom, tria, triaCercador, xipsActius,
+} from './ajuda'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -41,12 +50,15 @@ async function obre(page: Page, vista: 'pendents' | 'historial' | 'previsions') 
   await page.goto(vista === 'pendents' ? '/equip/interaccions' : `/equip/interaccions?vista=${vista}`)
   await expect(page.getByTestId('int-cerca')).toBeVisible({ timeout: 20_000 })
   await page.getByTestId('int-cerca').fill(marca)
+  // El buscador filtra con espera y se refleja en la URL: se espera a que esté (si no, una
+  // escritura de la URL que llegue a la vez, como la del orden, podría pisarse con la otra).
+  await expect(page).toHaveURL(new RegExp(`f_cerca=${marca}`))
 }
 
 test.beforeEach(({}, info) => {
   const m = motiuSaltClon('super_admin', 'equip')
   test.skip(m !== null, m ?? '')
-  test.skip(info.project.name !== 'escriptori', 'la barra de filtros de móvil va plegada: se prueba en escritorio')
+  test.skip(info.project.name !== 'escriptori', 'en móvil el panel de filtros es una hoja: se prueba en escritorio')
 })
 
 test.beforeAll(({}, info) => {
@@ -119,26 +131,108 @@ test('afegir des de la secció: surt a Pendents i a Previsions', async ({ page }
   await expect(files.first()).toContainText(`Finca E2E ${marca}`)
 })
 
-test('filtres per tipus i per producte', async ({ page }) => {
+test('filtres del panell: producte, tipus i el rang de la previsió', async ({ page }) => {
   await entra(page, 'equip')
   await obre(page, 'historial')
   const files = page.getByTestId('int-fila')
   await expect(files).toHaveCount(2, { timeout: 20_000 })
+  // El panel nace plegado; el buscador está a la vista y ya es un chip.
+  await expect(page.getByTestId('pf-panell')).toBeHidden()
+  await expect(page.getByTestId('pf-xip')).toHaveCount(1)
+  // Los contadores de las pestañas (con el buscador): 1 pendiente, 2 en el historial, 1 previsión.
+  await expect(page.getByTestId('int-compte-historial')).toHaveText('2', { timeout: 20_000 })
+  await expect(page.getByTestId('int-compte-pendents')).toHaveText('1')
+  await expect(page.getByTestId('int-compte-previsions')).toHaveText('1')
 
-  // Producto: solo la que lleva previsión.
-  await tria(page.locator('#int-producte'), 'Tomàquet')
+  // Producto: solo la que lleva previsión; chip, recuento y pestañas lo dicen igual.
+  await marcaFiltre(page, 'producte', 'Tomàquet')
   await expect(files).toHaveCount(1)
   await expect(files.first()).toContainText('primera trucada')
-  await tria(page.locator('#int-producte'), { index: 0 }) // «Tots»
+  expect((await xipsActius(page)).some((x) => x.includes('Tomàquet'))).toBe(true)
+  await expect(page.getByTestId('pf-recompte')).toContainText(/^(Mostrant|Mostrando) 1 de \d+/)
+  await expect(page.getByTestId('int-compte-historial')).toHaveText('1')
+  await expect(page.getByTestId('int-compte-pendents')).toHaveText('1')
+  await expect(page.getByTestId('int-compte-previsions')).toHaveText('1')
+  await expect(page).toHaveURL(/f_producte=/)
+  await marcaFiltre(page, 'producte', 'Tomàquet') // se desmarca
   await expect(files).toHaveCount(2)
 
-  // Tipo: Prospecció → una; Incidència → ninguna.
-  await tria(page.locator('#int-tipus'), 'prospeccio')
+  // Tipo: Prospecció → una (la otra es Operativa).
+  await marcaFiltre(page, 'tipus', 'prospeccio')
   await expect(files).toHaveCount(1)
   await expect(files.first()).toContainText('primera trucada')
-  await tria(page.locator('#int-tipus'), 'incidencia')
-  await expect(page.getByTestId('int-buit')).toBeVisible()
-  await expect(files).toHaveCount(0)
+  await expect(page.getByTestId('int-compte-historial')).toHaveText('1')
+  await page.getByTestId('pf-xip').filter({ hasText: /Prospecció|Prospección/ }).getByTestId('pf-xip-treu').click()
+  await expect(files).toHaveCount(2)
+
+  // El segundo rango, la disponibilidad prevista (a 10 días): fuera de él, nada; dentro, la suya.
+  await obreFiltres(page)
+  await page.getByTestId('pf-desde-previsio').fill(dinsDe(20))
+  await expect(page.getByTestId('int-buit')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('int-compte-previsions')).toHaveText('0')
+  await page.getByTestId('pf-desde-previsio').fill(dinsDe(5))
+  await page.getByTestId('pf-hasta-previsio').fill(dinsDe(15))
+  await expect(files).toHaveCount(1, { timeout: 20_000 })
+  await expect(files.first()).toContainText('primera trucada')
+  await expect(page.getByTestId('pf-xip').filter({ hasText: /Disponibilitat prevista|Disponibilidad prevista/ })).toHaveCount(1)
+  await expect(page).toHaveURL(/f_prev_desde=/)
+})
+
+test('ordenar per columna i exportar (ús intern)', async ({ page }) => {
+  await entra(page, 'equip')
+  await obre(page, 'historial')
+  const files = page.getByTestId('int-fila')
+  await expect(files).toHaveCount(2, { timeout: 20_000 })
+  // Por defecto, la más reciente arriba.
+  await expect(page.getByTestId('ordre-data').locator('xpath=ancestor::th')).toHaveAttribute('aria-sort', 'descending')
+  await expect(files.first()).toContainText('primera trucada')
+
+  expect(await ordenaPer(page, 'data', 'asc')).toBe('ascending')
+  await expect(page).toHaveURL(/ordre=data\.asc/)
+  await expect(files.first()).toContainText('visita sense previsio', { timeout: 20_000 })
+  expect(await ordenaPer(page, 'data', 'desc')).toBe('descending')
+  await expect(files.first()).toContainText('primera trucada', { timeout: 20_000 })
+  expect(await ordenaPer(page, 'data', 'asc')).toBe('ascending')
+  await expect(files.first()).toContainText('visita sense previsio', { timeout: 20_000 })
+
+  // Exportar a Excel lo que se ve: aviso, confirmación de uso interno, la marca y las 2 filas, en ese orden.
+  await expect(page.getByTestId('exp-avis')).toContainText('2')
+  await page.getByTestId('exp-excel').click()
+  const dialeg = page.getByRole('dialog')
+  await expect(dialeg).toContainText(/Exportar notes internes|Exportar notas internas/)
+  const [baixada] = await Promise.all([
+    page.waitForEvent('download'),
+    dialeg.getByRole('button', { name: /Entesos, exporta|Entendido, exportar/ }).click(),
+  ])
+  expect(baixada.suggestedFilename()).toMatch(/^US-INTERN-interaccions-historial-\d{4}-\d{2}-\d{2}\.xlsx$/)
+  const cami = join(mkdtempSync(join(tmpdir(), 'interaccions-')), baixada.suggestedFilename())
+  await baixada.saveAs(cami)
+  const fulles = await readXlsxFile(cami)
+  const dades = fulles[0].data
+  expect(String(dades[0][0])).toMatch(/^(ÚS INTERN|USO INTERNO)/)
+  const cos = dades.slice(2).filter((r) => r.some((c) => c !== null))
+  expect(cos).toHaveLength(2)
+  const cap = dades[1].map(String)
+  const iText = cap.findIndex((c) => /^(Comentari|Comentario)$/.test(c))
+  expect(String(cos[0][iText])).toContain('visita sense previsio')
+  expect(String(cos[1][iText])).toContain('primera trucada')
+  // La hoja «Filtres» lleva la vista, el buscador y el orden.
+  const filtres = fulles[1].data.map((r) => r.map((c) => (c === null ? '' : String(c))).join(' | ')).join('\n')
+  expect(filtres).toContain(marca)
+  expect(filtres).toMatch(/Historial/)
+
+  // El PDF, con la misma confirmación y el mismo prefijo.
+  await page.getByTestId('exp-pdf').click()
+  const [pdf] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('dialog').getByRole('button', { name: /Entesos, exporta|Entendido, exportar/ }).click(),
+  ])
+  expect(pdf.suggestedFilename()).toMatch(/^US-INTERN-interaccions-historial-\d{4}-\d{2}-\d{2}\.pdf$/)
+
+  // Al cambiar de vista, el orden vuelve al de esa vista.
+  await page.getByTestId('int-tab-previsions').click()
+  await expect(page).not.toHaveURL(/ordre=/)
+  await expect(page.getByTestId('ordre-previsio_data').locator('xpath=ancestor::th')).toHaveAttribute('aria-sort', 'ascending', { timeout: 20_000 })
 })
 
 test('«Fet» amb resultat: passa a l’Historial i la fitxa ho ensenya igual', async ({ page }) => {

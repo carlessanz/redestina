@@ -76,7 +76,7 @@ Prevenció (expediente provisional; el plan básico, retirado), espigueo, catál
 - **PWA sin service worker** (`selfDestroying`); `/version.json` + `useVersioNova` avisan de versión.
 - **Siete reglas de móvil** (en el detalle): controles ≥16 px, `Button` `whitespace-nowrap
   shrink-0`, `safe-area-inset`; **auditar `scrollWidth > clientWidth` en los hijos**.
-- **Tablas**: sin scroll horizontal (secundarias `hidden md:table-cell`), acciones en `BotoIcona`
+- **Tablas**: sin scroll horizontal (secundarias por ancho del **contenedor**, `hidden @sm:table-cell`), **cabecera ordenable** (`CapOrdenable`, `ordre-<col>`; «Ordena» en móvil), acciones en `BotoIcona`
   (tooltip y `aria-label`); `colSpan` completo con `usePuntTall`. **Clicar la fila o el título abre
   el detalle** (`FilaClicable`/`TitolFila`, `to` u `onObre`; el icono se queda; los controles y los
   portales no la disparan); sin detalle o de selección, no (lista en el detalle).
@@ -247,6 +247,10 @@ tabla nueva: `has_table_privilege('authenticated','public.X','SELECT')`.
   p_offset)`, `sortides_resum(p_filtres, p_per)`, `sortides_facetes(p_filtres)` (contador con los demás filtros); filtros jsonb
   multiselección (`null` = sin valor), lógica solo en la interna `sortides_files` (`falla`); `valor_cost` = kg × `coste_kg`.
   `entrades_sortides`/`_resum` quedan para el frontend viejo (deuda 229).
+- **Filtros unificados (01-12, `20270627100000…100400`; `context/04bis`)**: mismo patrón (`*_files` con `falla`) y orden por
+  columna `p_ordre = <col>_(asc|desc)` (interna `ordre_llistat`, `ordre_invalid`) en `sortides_llistat`, `envasos_seguiment`/
+  `_facetes`, `espigolades_llistat`/`_facetes`, `interaccions_filtrades`/`_facetes` (nuevas; las viejas, deuda 234) y
+  `ofertes_historic_llistat`/`_facetes`.
 - **Operació realitzada (3.7)**: `registrar_operacio_realitzada(…)` (`pot_aprovar`, con sesión): en un acto, oferta
   `origen='registre'` → asignación → recogida validada con la fecha real → destinos; ejercicio en curso, fuera de periodo
   certificado, sin avisos. **`…_multiple(p_productor, p_data, p_linies, …comunes)`** (fase 6): 2-10 líneas, todo o nada, cada
@@ -341,15 +345,16 @@ Lo que manda hoy, en una línea cada uno:
 - **Detalle de oferta** (30-11): «Seguiment de canalitzacions» tras «Assigna l'oferta»; albaranes solo por «Albarans»
   (`AlbaransRecollida` con «Edita», también en sortides); «Tancada» solo si `cerrada`.
 - **Firma**: `DialegSignaDocument` (**`accionsSignatura()` decide el botón**); `DialegCertificatDonacio`; `SeccioEquip`.
-- Filtros comunes (`lib/filtres.ts`, `lib/territori.ts`). **Diagnòstic**: lo contesta el equipo; Pla = **expediente**.
+- 🔴 **Filtros unificados en todos los listados** (01-12, `context/06ter`): `LlistatAmbFiltres` + `lib/filtresDef.ts` (en cliente,
+  `facetesClient`; en servidor, `useLlistatServidor`); el panel **nace plegado**, buscador siempre visible; orden `useOrdreTaula`;
+  **Excel y PDF de solo lo filtrado** (`BotonsExporta`, `lib/exportLlistat.ts`, `pdfLlistat.ts` con pdf-lib diferido). **Diagnòstic**: lo contesta el equipo; Pla = **expediente**.
 - **Alta de oferta por bloques** (`FormulariNovaOferta`): **Espigolada** solo con el producto en el campo
   (`lib/modalitatsOferta.ts`); disponible = hoy + 2; **causa por su subcausa** (`lib/causes.ts`).
 - **Productes** (D1-D2, `context/06ter`): Catàleg (precio: último mes validado o el manual) · Preus · Càrregues.
 - **Entrades i sortides** (6.7 · fase 5, `context/06ter`): una fila por salida (abre `FitxaOperacio`, `?canalitzacio=`);
-  `PanellFiltres` lateral (hoja en móvil; URL `f_<dim>`, `useFiltresMultiples`), «Columnes» por usuario sin scroll
-  (`columnesVisibles`), Resum `?per=` y Excel de solo lo filtrado (`lib/sortidesAnalisi.ts`, `lib/sortidesApi.ts`).
+  «Columnes» por usuario sin scroll (`columnesVisibles`), Resum `?per=`, Excel de cinco hojas (`lib/sortidesAnalisi.ts`).
 - **Ofertes del equipo** (`context/06ter`, `lib/llistatOfertes.ts`): orden por Disponibilitat (vencidas arriba), **sin
-  referencia**; filtros tipus d'operació y modalidad prevista; pestañas por `?tab=` (con Històric). Canalització, sin cerradas.
+  referencia**; pestañas por `?tab=` (Històric por RPC). Canalització, sin cerradas.
 - **Multiproducto** (fase 6, `context/06ter`): el alta asistida pregunta «Un producte / Diversos productes»
   (`productes` solo con ≥2); `DisponibilitatMultiproducte`, Mercat `?disponibilitat=`, solicitud en Aprovacions,
   `?recollida=<sollicitud>` y «Valida totes» (`lib/altaMultiproducte.ts`, `lib/sollicitudMultiproducte.ts`).
@@ -408,7 +413,7 @@ un alta manda el acceso por correo (`enviar-acceso`).
   `select`; **la lista de columnas de un `.select()` va en un solo literal**. `.in()` largo: `perLots()`.
 - Migraciones `AAAAMMDDHHMMSS_desc.sql`, nunca editar una aplicada; **su número es el del
   fichero** (`aplicar-migracion.ts` lo registra así; `apply_migration` del MCP no se usa).
-  Compatibles hacia atrás con el frontend publicado. Última: `20270626100000`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
+  Compatibles hacia atrás con el frontend publicado. Última: `20270627100400`. Tabla operativa nueva → `v_ordre` del vaciado (§6).
 - **Una sola rama en git (`main`) y en Supabase** (branching desactivado: las Edge Functions
   **no se despliegan con el push**).
 - El CLI dentro del sandbox necesita `HOME` escribible y `api.supabase.com` permitido; `db push`
@@ -426,7 +431,8 @@ un alta manda el acceso por correo (`enviar-acceso`).
   esconde o deja gris lo de un canal apagado (`motiuCanal()`). **En producción, los tres apagados.** Automático también:
   el ENT/REC conciliado de una recogida **declarada por la entidad** sale por correo con su PDF (`_shared/envia-albara.ts`).
 - 🔴 **Las notas internas (`notes_internes`) nunca salen por ningún canal**: ni correo, WhatsApp,
-  documento, aviso ni ficha del actor; ninguna Edge Function ni plantilla las lee.
+  documento, aviso ni ficha del actor; ninguna Edge Function ni plantilla las lee. **Única excepción** (Carles, 01-12): el
+  equipo exporta Interaccions a mano, en el navegador, con la marca «ÚS INTERN» y confirmación previa.
 - `WHATSAPP_ENVIO_REAL` (secreto; `"true"` exacto o simula) y `RESEND_ENVIO_REAL` (ídem).
 - **Reglas de envío** de `whatsapp-send` (orden de los códigos en `context/08`): equipo, interruptor, `es_test`,
   whitelist, ventana 24 h (texto) u opt-in (plantilla); BAIXA corta todo (403 `opt_out`).
@@ -531,22 +537,22 @@ git config core.hooksPath .githooks            # una vez por clon
 altas y checklist de ficha; 10 **datos reales de la Fundación** en `parametros_documentales`
 (Configuració › Fundació); 11 textos legales; 12 casar `municipio_ine` de las ubicaciones; 13 a qué causa nueva van FC y GD.
 
-**Deuda abierta (124 vivas; siguiente: 234; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
+**Deuda abierta (128 vivas; siguiente: 239; los números no se reutilizan)**. Casi todas, decisiones con precio o a la espera (§12bis). Defectos o trabajo pendiente (qué es cada una, en `context/12`): **5** · **126** · **127** · **135** · **136** ·
 **138** · **143** · **146** · **149** · **151-156** · **157-164** (flecos de la firma) · **165-167** y **171** (importador) ·
 **169** (cambio de correo) · **170** · **172**/**179** (`drop` pendientes) · **173** · **181-189** · **191** · **192** (modelo
-heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases) · **225-227** (espigolades) · **228-230·233** (sortides) · **231-232** (operació múltiple). Decisión con precio nueva: **221** (enero).
+heredado y espigoladas) · **193·195-206** · **207·209-212** (a posteriori) · **213-218** (multiproducto) · **219-220** · **222-224** (envases) · **225-227** (espigolades) · **228-230** (sortides) · **234-238** (filtros unificados) · **231-232** (operació múltiple). Decisión con precio nueva: **221** (enero).
 Decisiones de negocio pendientes (en `context/12`): **69**, **131**,
 **133·134** (frenos), **137**, **141**, **148**. El resto (entradas 4–116), en §12bis.
 
-**§12bis** y **§12ter** (102 cerradas, indexadas) viven en `context/`.
+**§12bis** y **§12ter** (103 cerradas, indexadas) viven en `context/`.
 
 ## 13. Al terminar cualquier cambio
 
 1. **`npm run check`** en verde (tipos, `lint`, `vitest run`, `deno check`, `deno test` del PDF).
-   **Referencia: 2.710 de Vitest (124 ficheros, 1 saltada) + 65 de Deno.**
+   **Referencia: 2.845 de Vitest (132 ficheros, 1 saltada) + 65 de Deno.**
 2. `npm run build` si toca `src/`.
 3. `deno run -A scripts/comprobar-rls.ts` si toca datos, políticas o roles.
-   **Referencia: clon 2.917/2.917 y 43 sin datos (30-11); producción 2.864/2.864 y 96 (30-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
+   **Referencia: clon 3.078/3.078 y 43 sin datos (01-12); producción 2.864/2.864 y 96 (30-11-2026).** `prueba-numeracion.ts` si toca la numeración; `scripts/sql/prova-signatura-institucional.sql` si toca roles o firmas.
 4. E2E de lo tocado contra el clon (`tests/e2e/*.e2e.ts`; el circuito: `circuit-tomaquet`).
 5. Publicar con `/publicar` (base → funciones → frontend).
 6. Estilos solo con tokens; un token nuevo va a `tokens.json`, `index.css` y `preview.html`.

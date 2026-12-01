@@ -13,9 +13,13 @@ import { toast } from 'sonner'
 import { AlertTriangle, CheckCheck, Info, Pencil } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
-import { casaCerca } from '../../lib/cerca'
-import { useCerca } from '../../hooks/useCerca'
-import { usePuntTall } from '../../hooks/usePuntTall'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
 import { textError } from '../../lib/textError'
 import { eurKg } from '../../lib/tancament'
 import { textOrigenManual } from '../../lib/valoracio'
@@ -27,6 +31,9 @@ import {
 } from '../../lib/preus'
 import { useConfirma } from '../DialegConfirma'
 import Desplegable from '../Desplegable'
+import LlistatAmbFiltres from '../filtres/LlistatAmbFiltres'
+import CapOrdenable from '../taula/CapOrdenable'
+import SelectorOrdre from '../taula/SelectorOrdre'
 import BotoIcona from '../BotoIcona'
 import { FilaClicable } from '../FilaClicable'
 import { Badge } from '@/components/ui/badge'
@@ -43,12 +50,77 @@ import {
 /** La ruta del detalle de un producto (la misma que `rutaProducte` de la pantalla). */
 const rutaProducte = (nom: string) => `/equip/productes/${encodeURIComponent(nom)}`
 
+// --- Filtros (filtros unificados, 01-12-2026) ---------------------------------------------------
+// El año y el mes NO son filtros: eligen el mes que se revisa y se valida, y siguen siendo dos
+// desplegables encima. Lo que filtra la tabla va al panel: el estado de la fila (lo que era «Només
+// els pendents» = «Per validar» + «Sense preu»), la fuente del precio y la familia.
+
+/** El estado de una fila, con el mismo criterio que `resumMes` (las cifras de arriba cuadran). */
+const ESTATS_PREU = ['validat', 'per_validar', 'sense_preu'] as const
+type EstatPreu = typeof ESTATS_PREU[number]
+function estatPreu(p: PropostaPreu): EstatPreu {
+  if (p.validat_eur_kg !== null) return 'validat'
+  return p.proposta_eur_kg !== null ? 'per_validar' : 'sense_preu'
+}
+const CLAU_ESTAT_PREU: Record<EstatPreu, string> = {
+  validat: 'preu.validated_short',
+  per_validar: 'preu.f_per_validar',
+  sense_preu: 'preu.without',
+}
+
+/** Se recuerda en este navegador (`redestina-filtres:equip-preus:v2`); no viaja en la URL. */
+const CLAU_FILTRES_PREUS = 'equip-preus'
+const DEF_PREUS: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'estat', tipus: 'tancada', valors: ESTATS_PREU },
+    { clau: 'font', tipus: 'tancada', valors: ['gencat', 'mercabarna', 'manual'], ambNull: true },
+    { clau: 'familia', tipus: 'oberta' },
+  ],
+  rangs: [],
+}
+const DC_PREUS: DefClient<PropostaPreu> = {
+  dims: [
+    { clau: 'estat', valor: (p) => estatPreu(p) },
+    { clau: 'font', valor: (p) => preuDeFila(p).font },
+    { clau: 'familia', valor: (p) => p.familia },
+  ],
+  cerca: (p) => [p.producto, p.familia, p.gencat_nom, p.mercabarna_nom],
+}
+const ETIQUETA_DIM_PREUS: Record<string, string> = {
+  estat: 'preu.c_state', font: 'preu.c_source', familia: 'preu.f_family',
+}
+const OBERTES_PREUS = ['estat', 'font']
+
+// --- Orden por columna --------------------------------------------------------------------------
+/**
+ * El de siempre: el de `preus_calcula_mes` (familia y nombre). No es ninguna columna, así que
+ * ninguna flecha sale activa hasta que se pulsa una.
+ */
+const ORDRE_PREUS_DEFECTE: Ordre = { col: 'defecte', dir: 'asc' }
+// --- Columnas por el ancho del CONTENEDOR (`@container`), no de la ventana ----------------------
+// El panel de filtros abierto (lateral desde `lg`) se come ~270 px que la ventana no ve. Umbrales
+// = tamaños de contenedor de Tailwind: «Font» desde `@lg` (512 px), «Mes anterior» desde `@2xl`
+// (672) y «Variació» desde `@3xl` (768). Con el panel cerrado salen las mismas que antes en
+// móvil y a 1280 px; a 1024 px, «Variació» espera al `@3xl`.
+const AMPLE_FONT = 512
+const AMPLE_ANTERIOR = 672
+const AMPLE_TOTES_PREUS = 768
+
+const COLS_PREUS: readonly ColOrdre<PropostaPreu>[] = [
+  { col: 'producte', tipus: 'text', valor: (p) => p.producto },
+  { col: 'preu', tipus: 'nombre', valor: (p) => preuDeFila(p).eur_kg },
+  { col: 'font', tipus: 'text', valor: (p) => preuDeFila(p).font },
+  { col: 'anterior', tipus: 'nombre', valor: (p) => p.anterior_eur_kg },
+  { col: 'variacio', tipus: 'nombre', valor: (p) => variacio(preuDeFila(p).eur_kg, p.anterior_eur_kg) },
+]
+
 export function BadgeFont({ font }: { font: FontPreu | null }) {
   const { t } = useT()
   if (!font) return null
   const estil = font === 'gencat' ? 'bg-secondary text-secondary-foreground'
     : font === 'mercabarna' ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground'
-  return <Badge className={estil}>{t(`preu.font_${font}`)}</Badge>
+  // `inline-block` y `break-all`: a 360 px la palabra parte antes que hacer scroll la tabla (§2).
+  return <Badge className={`${estil} inline-block max-w-full whitespace-normal break-all`}>{t(`preu.font_${font}`)}</Badge>
 }
 
 interface PropsBloc {
@@ -190,11 +262,14 @@ export default function PestanyaPreus({ potAprovar }: { potAprovar: boolean }) {
   const [fontsProducte, setFontsProducte] = useState<Map<string, Set<FontDescarrega>>>(new Map())
   const [ocupat, setOcupat] = useState(false)
   const [editant, setEditant] = useState<string | null>(null)
-  const [nomesPendents, setNomesPendents] = useState(false)
   const [bloc, setBloc] = useState(false)
-  const { cerca, setCerca, q } = useCerca()
+  const fm = useFiltresMultiples(CLAU_FILTRES_PREUS, DEF_PREUS)
+  const ord = useOrdreTaula({ cols: COLS_PREUS, perDefecte: ORDRE_PREUS_DEFECTE })
   const { confirma, dialeg } = useConfirma()
-  const columnes = 3 + Number(usePuntTall('sm')) + Number(usePuntTall('md')) + Number(usePuntTall('lg')) + Number(potAprovar)
+  // El ancho del contenedor de la tabla: qué columnas se ven (y cuántas ocupa la fila de editar).
+  const [refTaula, ampleTaula] = useAmpleElement()
+  const columnes = 3 + Number(ampleTaula >= AMPLE_FONT) + Number(ampleTaula >= AMPLE_ANTERIOR)
+    + Number(ampleTaula >= AMPLE_TOTES_PREUS) + Number(potAprovar)
 
   const carrega = useCallback(async () => {
     const [r, c, o] = await Promise.all([
@@ -232,10 +307,22 @@ export default function PestanyaPreus({ potAprovar }: { potAprovar: boolean }) {
   }, [carrega])
 
   const resum = useMemo(() => resumMes(files), [files])
-  const visibles = useMemo(() => files.filter((p) => {
-    if (nomesPendents && p.validat_eur_kg !== null) return false
-    return casaCerca([p.producto, p.familia, p.gencat_nom, p.mercabarna_nom], q)
-  }), [files, nomesPendents, q])
+  const { files: filtrades, facetes } = useMemo(
+    () => calculaFacetes(files, DC_PREUS, DEF_PREUS, fm.filtres), [files, fm.filtres])
+  const visibles = useMemo(() => ordenaFiles(filtrades, COLS_PREUS, ord.ordre), [filtrades, ord.ordre])
+  const textValor = useCallback((dim: string, v: string | null): string => {
+    if (v === null) return t('pf.sense_valor')
+    if (dim === 'estat') return t(CLAU_ESTAT_PREU[v as EstatPreu] ?? v)
+    if (dim === 'font') return t(`preu.font_${v}`)
+    return v
+  }, [t])
+  const etiquetaDim = useCallback((dim: string) => t(ETIQUETA_DIM_PREUS[dim] ?? dim), [t])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_PREUS, facetes, fm.filtres, { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES_PREUS }),
+    [facetes, fm.filtres, etiquetaDim, textValor],
+  )
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('pf.periode'), t }))
   const futur = esMesFutur(exercici, mes)
   const esperaPerProducte = useMemo(() => new Map(esperen.map((e) => [e.producto, e])), [esperen])
   const totalEsperen = esperen.reduce((a, e) => a + e.provisionals, 0)
@@ -299,7 +386,8 @@ export default function PestanyaPreus({ potAprovar }: { potAprovar: boolean }) {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">{t('preu.subtitle')}</p>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[8rem_10rem_minmax(0,1fr)]">
+      {/* El mes que se revisa (no es un filtro: es lo que se valida). */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[8rem_10rem]">
         <div className="space-y-1.5">
           <Label htmlFor="preu-any">{t('preu.f_year')}</Label>
           <Desplegable id="preu-any" value={String(exercici)} onChange={(v) => setExercici(Number(v))} opcions={anys} data-testid="preu-any" />
@@ -307,10 +395,6 @@ export default function PestanyaPreus({ potAprovar }: { potAprovar: boolean }) {
         <div className="space-y-1.5">
           <Label htmlFor="preu-mes">{t('preu.f_month')}</Label>
           <Desplegable id="preu-mes" value={String(mes)} onChange={(v) => setMes(Number(v))} opcions={mesos} data-testid="preu-mes" />
-        </div>
-        <div className="col-span-2 space-y-1.5 sm:col-span-1">
-          <Label htmlFor="preu-cerca">{t('c.search')}</Label>
-          <Input id="preu-cerca" type="search" value={cerca} onChange={(e) => setCerca(e.target.value)} placeholder={t('cost.search')} />
         </div>
       </div>
 
@@ -323,10 +407,6 @@ export default function PestanyaPreus({ potAprovar }: { potAprovar: boolean }) {
           {t('preu.n_without', { n: resum.sensePreu })}
         </Badge>
         {resum.salts > 0 && <Badge className="bg-aviso-fondo text-aviso">{t('preu.n_jumps', { n: resum.salts })}</Badge>}
-        <Button size="sm" variant={nomesPendents ? 'default' : 'outline'} className="h-11 md:h-8"
-          onClick={() => setNomesPendents((v) => !v)}>
-          {t('preu.only_pending')}
-        </Button>
       </div>
 
       {totalEsperen > 0 && (
@@ -371,130 +451,167 @@ export default function PestanyaPreus({ potAprovar }: { potAprovar: boolean }) {
       {!potAprovar && <p className="text-sm text-muted-foreground">{t('preu.readonly')}</p>}
       {futur && <p className="text-sm text-muted-foreground">{t('preu.future')}</p>}
 
-      {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <LlistatAmbFiltres
+        id="preu-pf"
+        fm={fm}
+        seccions={seccions}
+        textXip={textXip}
+        cerca={{ placeholder: t('cost.search'), testid: 'preu-cerca' }}
+        n={carregant ? null : visibles.length}
+        total={files.length}
+        eines={(
+          // Con alguna columna escondida (y su flecha), el orden también como desplegable.
+          ampleTaula > 0 && ampleTaula < AMPLE_TOTES_PREUS && (
+          <SelectorOrdre id="preu-ordre" className="w-full sm:w-72" ordre={ord.ordre} onCanvi={ord.posa}
+            perDefecte={ORDRE_PREUS_DEFECTE} cols={[
+              { col: 'producte', etiqueta: t('cost.c_product') },
+              { col: 'preu', etiqueta: t('preu.c_price') },
+              { col: 'font', etiqueta: t('preu.c_source') },
+              { col: 'anterior', etiqueta: t('preu.c_previous') },
+              { col: 'variacio', etiqueta: t('preu.c_change') },
+            ]} />
+          )
+        )}
+      >
+        {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
+        {error && <p className="text-sm text-destructive">{error}</p>}
 
-      {!carregant && visibles.length === 0 && !error && (
-        <p className="text-sm text-muted-foreground">{t('cost.no_match')}</p>
-      )}
+        {!carregant && visibles.length === 0 && !error && (
+          <p className="text-sm text-muted-foreground">{t('cost.no_match')}</p>
+        )}
 
-      {visibles.length > 0 && (
-        <Table data-testid="preu-taula">
-          <TableHeader>
-            <TableRow>
-              <TableHead className="text-center whitespace-normal">{t('cost.c_product')}</TableHead>
-              <TableHead className="w-28 text-center whitespace-normal sm:w-36">{t('preu.c_price')}</TableHead>
-              <TableHead className="hidden text-center whitespace-normal sm:table-cell">{t('preu.c_source')}</TableHead>
-              <TableHead className="hidden w-32 text-center whitespace-normal md:table-cell">{t('preu.c_previous')}</TableHead>
-              <TableHead className="hidden w-24 text-center whitespace-normal lg:table-cell">{t('preu.c_change')}</TableHead>
-              <TableHead className="w-12 text-center whitespace-normal">
-                <span className="sr-only">{t('preu.c_state')}</span>
-              </TableHead>
-              {potAprovar && (
-                <TableHead className="w-15 text-center whitespace-normal">
-                  <span className="sr-only">{t('doc.c_actions')}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {visibles.map((p) => {
-              const preu = preuDeFila(p)
-              const v = variacio(preu.eur_kg, p.anterior_eur_kg)
-              const salt = esSaltGran(v)
-              const canviat = fontHaCanviat(p)
-              const detall = (preu.validat ? p.validat_nom : (p.proposta_font === 'gencat' ? p.gencat_nom : p.proposta_font === 'mercabarna' ? p.mercabarna_nom : null))
-              const dies = preu.validat ? p.validat_dies : (p.proposta_font === 'mercabarna' ? p.mercabarna_dies : null)
-              const mesFont = mesFontDeFila(p)
-              const mf = mesDeData(mesFont)
-              const textMesFont = mf
-                ? t(esDunAltreMes(mesFont, exercici, mes) ? 'preu.source_last' : 'preu.source_month',
-                  { mes: `${t(`preu.mes_${mf.mes}`)} ${mf.exercici}` })
-                : null
-              const obert = editant === p.producto
-              return (
-                <Fragment key={p.producto}>
-                  <FilaClicable className={obert ? 'bg-muted/50' : undefined} data-producte={p.producto} to={rutaProducte(p.producto)}>
-                    <TableCell className="whitespace-normal break-words">
-                      <Link to={rutaProducte(p.producto)} className="font-medium text-primary hover:underline">{p.producto}</Link>
-                      {p.familia && <span className="block text-xs text-muted-foreground">{p.familia}</span>}
-                      {p.preu_manual && <span className="block text-xs text-muted-foreground">{t('preu.manual_product')}</span>}
-                      {/* Por qué no tiene precio (18-11-2026): bajo el nombre, que es la columna ancha. */}
-                      {motius.has(p.producto) && (
-                        <span className="block text-xs text-muted-foreground" data-testid="preu-motiu">
-                          {t(`preu.motiu_${motius.get(p.producto)!}`)}
-                        </span>
-                      )}
-                      {(p.preu_manual || preu.font === 'manual') && (
-                        <span className="block text-xs text-aviso" data-testid="preu-origen-manual">
-                          {textOrigenManual(origens.get(p.producto), lang)}
-                        </span>
-                      )}
-                      {(esperaPerProducte.get(p.producto)?.provisionals ?? 0) > 0 && (
-                        <Badge className="mt-1 bg-aviso-fondo text-aviso" data-testid="preu-espera-fila">
-                          {t('preu.waiting_row', { n: esperaPerProducte.get(p.producto)!.provisionals })}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-center tabular-nums whitespace-normal">
-                      {preu.eur_kg === null
-                        ? <Badge className="bg-error-fondo text-error">{t('preu.without')}</Badge>
-                        : <span className={preu.validat ? 'font-medium' : 'text-muted-foreground'}>{eurKg(preu.eur_kg)}</span>}
-                      <span className="block text-xs sm:hidden"><BadgeFont font={preu.font} /></span>
-                      {textMesFont && <span className="block text-xs text-muted-foreground sm:hidden" data-testid="preu-mes-font-mobil">{textMesFont}</span>}
-                    </TableCell>
-                    <TableCell className="hidden text-center whitespace-normal sm:table-cell">
-                      <BadgeFont font={preu.font} />
-                      {detall && <span className="block text-xs text-muted-foreground">{detall}</span>}
-                      {textMesFont && <span className="block text-xs text-muted-foreground" data-testid="preu-mes-font">{textMesFont}</span>}
-                      {dies !== null && dies !== undefined && (
-                        <span className="block text-xs text-muted-foreground">{t('preu.days', { n: dies })}</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden text-center tabular-nums whitespace-normal text-muted-foreground md:table-cell">
-                      {p.anterior_eur_kg === null ? '—' : (
-                        <>
-                          {eurKg(p.anterior_eur_kg)}
-                          <span className="block text-xs">{t(`preu.mes_${p.anterior_mes}`)} {p.anterior_exercici}</span>
-                        </>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden text-center tabular-nums lg:table-cell">
-                      {salt
-                        ? <Badge className="bg-aviso-fondo text-aviso">{textVariacio(v)}</Badge>
-                        : <span className="text-muted-foreground">{textVariacio(v)}</span>}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <div className="flex flex-col items-center gap-1">
-                        {preu.validat
-                          ? <Badge className="bg-exito-fondo text-exito">{t('preu.validated_short')}</Badge>
-                          : preu.eur_kg !== null && <Badge className="bg-aviso-fondo text-aviso">{t('preu.proposed_short')}</Badge>}
-                        {(canviat || salt) && (
-                          <span title={canviat ? t('preu.source_changed') : t('preu.jump')} className="text-aviso">
-                            <AlertTriangle className="size-4" aria-label={canviat ? t('preu.source_changed') : t('preu.jump')} />
-                          </span>
-                        )}
-                      </div>
-                    </TableCell>
-                    {potAprovar && (
-                      <TableCell className="text-center">
-                        <BotoIcona icona={Pencil} etiqueta={t('preu.a_edit')} aria-expanded={obert}
-                          disabled={futur} motiu={t('preu.future')}
-                          onClick={() => setEditant(obert ? null : p.producto)} />
-                      </TableCell>
-                    )}
-                  </FilaClicable>
-                  {obert && (
-                    <FilaEdicio fila={p} columnes={columnes} ocupat={ocupat}
-                      onCancel={() => setEditant(null)}
-                      onDesa={(f, val, m) => void desaFila(p, f, val, m)} />
+        {/* El contenedor que miden las columnas (`@container`) y `useAmpleElement`. */}
+        <div ref={refTaula} className="@container min-w-0">
+          {visibles.length > 0 && (
+            <Table data-testid="preu-taula">
+              <TableHeader>
+                <TableRow>
+                  <CapOrdenable col="producte" ordre={ord.ordre} onAlterna={ord.alterna} className="whitespace-normal">
+                    {t('cost.c_product')}
+                  </CapOrdenable>
+                  <CapOrdenable col="preu" ordre={ord.ordre} onAlterna={ord.alterna} className="whitespace-normal @lg:w-36">
+                    {t('preu.c_price')}
+                  </CapOrdenable>
+                  <CapOrdenable col="font" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden whitespace-normal @lg:table-cell">
+                    {t('preu.c_source')}
+                  </CapOrdenable>
+                  <CapOrdenable col="anterior" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-32 whitespace-normal @2xl:table-cell">
+                    {t('preu.c_previous')}
+                  </CapOrdenable>
+                  <CapOrdenable col="variacio" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-28 whitespace-normal @3xl:table-cell">
+                    {t('preu.c_change')}
+                  </CapOrdenable>
+                  <TableHead className="w-12 text-center whitespace-normal">
+                    <span className="sr-only">{t('preu.c_state')}</span>
+                  </TableHead>
+                  {potAprovar && (
+                    <TableHead className="w-15 text-center whitespace-normal">
+                      <span className="sr-only">{t('doc.c_actions')}</span>
+                    </TableHead>
                   )}
-                </Fragment>
-              )
-            })}
-          </TableBody>
-        </Table>
-      )}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibles.map((p) => {
+                  const preu = preuDeFila(p)
+                  const v = variacio(preu.eur_kg, p.anterior_eur_kg)
+                  const salt = esSaltGran(v)
+                  const canviat = fontHaCanviat(p)
+                  const detall = (preu.validat ? p.validat_nom : (p.proposta_font === 'gencat' ? p.gencat_nom : p.proposta_font === 'mercabarna' ? p.mercabarna_nom : null))
+                  const dies = preu.validat ? p.validat_dies : (p.proposta_font === 'mercabarna' ? p.mercabarna_dies : null)
+                  const mesFont = mesFontDeFila(p)
+                  const mf = mesDeData(mesFont)
+                  const textMesFont = mf
+                    ? t(esDunAltreMes(mesFont, exercici, mes) ? 'preu.source_last' : 'preu.source_month',
+                      { mes: `${t(`preu.mes_${mf.mes}`)} ${mf.exercici}` })
+                    : null
+                  const obert = editant === p.producto
+                  return (
+                    <Fragment key={p.producto}>
+                      <FilaClicable className={obert ? 'bg-muted/50' : undefined} data-producte={p.producto} to={rutaProducte(p.producto)}>
+                        {/* `wrap-anywhere`: un nombre largo parte antes que hacer scroll la tabla (§2). */}
+                        <TableCell className="whitespace-normal wrap-anywhere">
+                          <Link to={rutaProducte(p.producto)} className="font-medium text-primary hover:underline">{p.producto}</Link>
+                          {p.familia && <span className="block text-xs text-muted-foreground">{p.familia}</span>}
+                          {p.preu_manual && <span className="block text-xs text-muted-foreground">{t('preu.manual_product')}</span>}
+                          {/* Por qué no tiene precio (18-11-2026): bajo el nombre, que es la columna ancha. */}
+                          {motius.has(p.producto) && (
+                            <span className="block text-xs text-muted-foreground" data-testid="preu-motiu">
+                              {t(`preu.motiu_${motius.get(p.producto)!}`)}
+                            </span>
+                          )}
+                          {(p.preu_manual || preu.font === 'manual') && (
+                            <span className="block text-xs text-aviso" data-testid="preu-origen-manual">
+                              {textOrigenManual(origens.get(p.producto), lang)}
+                            </span>
+                          )}
+                          {(esperaPerProducte.get(p.producto)?.provisionals ?? 0) > 0 && (
+                            <Badge className="mt-1 inline-block max-w-full bg-aviso-fondo whitespace-normal break-all text-aviso" data-testid="preu-espera-fila">
+                              {t('preu.waiting_row', { n: esperaPerProducte.get(p.producto)!.provisionals })}
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-center tabular-nums whitespace-normal wrap-anywhere">
+                          {preu.eur_kg === null
+                            ? <Badge className="bg-error-fondo text-error">{t('preu.without')}</Badge>
+                            : <span className={preu.validat ? 'font-medium' : 'text-muted-foreground'}>{eurKg(preu.eur_kg)}</span>}
+                          <span className="block text-xs @lg:hidden"><BadgeFont font={preu.font} /></span>
+                          {textMesFont && <span className="block text-xs text-muted-foreground @lg:hidden" data-testid="preu-mes-font-mobil">{textMesFont}</span>}
+                        </TableCell>
+                        <TableCell className="hidden text-center whitespace-normal @lg:table-cell">
+                          <BadgeFont font={preu.font} />
+                          {detall && <span className="block text-xs text-muted-foreground">{detall}</span>}
+                          {textMesFont && <span className="block text-xs text-muted-foreground" data-testid="preu-mes-font">{textMesFont}</span>}
+                          {dies !== null && dies !== undefined && (
+                            <span className="block text-xs text-muted-foreground">{t('preu.days', { n: dies })}</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden text-center tabular-nums whitespace-normal text-muted-foreground @2xl:table-cell">
+                          {p.anterior_eur_kg === null ? '—' : (
+                            <>
+                              {eurKg(p.anterior_eur_kg)}
+                              <span className="block text-xs">{t(`preu.mes_${p.anterior_mes}`)} {p.anterior_exercici}</span>
+                            </>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden text-center tabular-nums @3xl:table-cell">
+                          {salt
+                            ? <Badge className="bg-aviso-fondo text-aviso">{textVariacio(v)}</Badge>
+                            : <span className="text-muted-foreground">{textVariacio(v)}</span>}
+                        </TableCell>
+                        <TableCell className="text-center">
+                          <div className="flex flex-col items-center gap-1">
+                            {preu.validat
+                              ? <Badge className="bg-exito-fondo text-exito">{t('preu.validated_short')}</Badge>
+                              : preu.eur_kg !== null && <Badge className="bg-aviso-fondo text-aviso">{t('preu.proposed_short')}</Badge>}
+                            {(canviat || salt) && (
+                              <span title={canviat ? t('preu.source_changed') : t('preu.jump')} className="text-aviso">
+                                <AlertTriangle className="size-4" aria-label={canviat ? t('preu.source_changed') : t('preu.jump')} />
+                              </span>
+                            )}
+                          </div>
+                        </TableCell>
+                        {potAprovar && (
+                          <TableCell className="text-center">
+                            <BotoIcona icona={Pencil} etiqueta={t('preu.a_edit')} aria-expanded={obert}
+                              disabled={futur} motiu={t('preu.future')}
+                              onClick={() => setEditant(obert ? null : p.producto)} />
+                          </TableCell>
+                        )}
+                      </FilaClicable>
+                      {obert && (
+                        <FilaEdicio fila={p} columnes={columnes} ocupat={ocupat}
+                          onCancel={() => setEditant(null)}
+                          onDesa={(f, val, m) => void desaFila(p, f, val, m)} />
+                      )}
+                    </Fragment>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </div>
+      </LlistatAmbFiltres>
 
       <DialegBloc obert={bloc} onObert={setBloc} ocupat={ocupat} onConfirma={(d, f) => void validaBloc(d, f)} />
       {dialeg}

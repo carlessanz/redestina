@@ -71,6 +71,12 @@ src/
                                (puro), `lib/sortidesAnalisi.ts` (puro: agrupaciones, columnas, Excel), `lib/sortidesApi.ts`,
                                `hooks/useFiltresMultiples.ts`, `useColumnesSortides.ts`, `usePanellFiltres.ts`, `useAmpleElement.ts`,
                                `components/sortides/MenuColumnes.tsx`
+                               01-12-2026, filtros unificados (`context/06ter`): `lib/filtresDef.ts`, `facetes.ts`, `seccionsFiltres.ts`,
+                               `facetesClient.ts`, `ordreTaula.ts`, `exportLlistat.ts`, `pdfLlistat.ts`, `winAnsi.ts` (puros);
+                               `hooks/useLlistatServidor.ts`, `useOrdreTaula.ts`; `components/filtres/LlistatAmbFiltres.tsx`,
+                               `components/taula/{CapOrdenable,SelectorOrdre}.tsx`, `components/exporta/BotonsExporta.tsx`;
+                               `lib/{envasosLlistat,espigoladesExport,ofertesHistoricApi}.ts`, `components/TaulaOfertes.tsx`.
+                               Retirados `components/BarraFiltres.tsx` y `hooks/useFiltresLlistat.ts`.
   components/equip/TargetaProducteOperacio.tsx  Una línea de producto de «Registrar operació realitzada» (fase 6, 30-11-2026)
   hooks/useEsborrarFitxa.tsx   Borrar una organización (`borrar_ficha_completa`, diálogo de doble rol)
   routes/PerfilRecepcio.tsx    «El meu perfil de recepció» del receptor (fase 9, §6ter)
@@ -104,7 +110,7 @@ src/
     rankingEntitats.ts         PURO: filtros (tipo, zona, recepción, actividad, capacidad, modalidad, kg
                                habituales) y «veure'n més» (de 15 en 15) del ranking del detalle de oferta
     filtresMercat.ts           PURO: `categoriaDeFamilia` (el vocabulario de `perfil_receptor`); el Mercat
-                               filtra con `BarraFiltres` desde el 16-11-2026
+                               filtra con el panel unificado desde el 01-12-2026
     territori.ts               PURO: provincia por prefijo INE o por comarca (D3: el receptor no ve el municipio)
     causes.ts                  Causas y subcausas (fase B del punto 3): reexporta `_shared/causes.ts`; opciones agrupadas
                                del `Desplegable`, «Categoria — Subcausa» y `carregaCatalegCauses()` (nunca lanza)

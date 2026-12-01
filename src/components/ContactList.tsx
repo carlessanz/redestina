@@ -1,12 +1,31 @@
-import { useEffect, useMemo, useState } from 'react'
+// La lista de contactos de Missatgeria (columna estrecha a la izquierda de la conversación).
+//
+// Filtros unificados (01-12-2026): el filtro de tipo (tots · productors · receptors, tres
+// botones) pasa al panel de filtros, que aquí se abre SIEMPRE como hoja (`mode="fulla"`: la
+// columna es demasiado estrecha para un panel lateral). Dimensiones: tipo de contacto
+// (productora, receptora —un contacto de doble rol cuenta en las dos— o sin ficha) y
+// consentimiento. El buscador sigue a la vista y acepta un teléfono escrito con espacios o con
+// «+» (busca solo sus cifras), como antes. Se recuerda en este navegador (`equip-missatgeria`).
+// Es una lista, no una tabla: sin flechas; el orden es el de siempre (los que tienen mensajes
+// sin contestar, arriba).
+//
+// ⚠️ Contrato de alturas (AGENTS.md §2, ruta `fullBleed`): la cabecera no crece sin límite y
+// la lista es la única que scrollea (`min-h-0 flex-1 overflow-y-auto`). La hoja del panel va en
+// un portal y no ocupa sitio en la columna.
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { cn } from '../lib/utils'
 import { useT } from '../lib/i18n'
 import { pendentsPerTelefon } from '../lib/contactes'
-import { casaCerca } from '../lib/cerca'
-import { useCerca } from '../hooks/useCerca'
+import { casaCerca, consultaCerca } from '../lib/cerca'
+import { cercaDe, type DefinicioFiltres, type XipDef } from '../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../lib/facetesClient'
+import { partsXip, seccionsDe, textXipDe } from '../lib/seccionsFiltres'
+import { useFiltresMultiples } from '../hooks/useFiltresMultiples'
+import LlistatAmbFiltres from './filtres/LlistatAmbFiltres'
 import type { WaContact } from '../types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,6 +42,29 @@ interface Props {
 
 const E164_SIN_MAS = /^[1-9]\d{6,14}$/
 
+/** Lo recordado en este navegador (`redestina-filtres:equip-missatgeria:v2`). */
+const CLAU_FILTRES = 'equip-missatgeria'
+
+/** Sin periodo. El buscador es el de siempre (nombre o cifras del teléfono), fuera de `calculaFacetes`. */
+const DEF_CONTACTES: DefinicioFiltres = {
+  dimensions: [
+    // «Sense valor» = el teléfono no es de ninguna ficha.
+    { clau: 'tipus', tipus: 'tancada', valors: ['productor', 'receptor'], ambNull: true },
+    { clau: 'consentiment', tipus: 'tancada', valors: ['si', 'no'] },
+  ],
+  rangs: [],
+}
+
+const ETIQUETA_DIM: Record<string, string> = { tipus: 'msg.f_tipus', consentiment: 'msg.f_consentiment' }
+const TEXT_VALOR: Record<string, string> = {
+  'tipus:productor': 'msg.filter_producers',
+  'tipus:receptor': 'msg.filter_receivers',
+  'consentiment:si': 'msg.optin',
+  'consentiment:no': 'msg.no_consent',
+}
+
+const normTel = (p: string | null) => (p ?? '').replace(/\D/g, '')
+
 export default function ContactList({ contacts, loading, error, selectedPhone, onSelect, onReload }: Props) {
   const { t } = useT()
   const [showForm, setShowForm] = useState(false)
@@ -30,9 +72,9 @@ export default function ContactList({ contacts, loading, error, selectedPhone, o
   const [phone, setPhone] = useState('')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-  const { cerca, setCerca, q } = useCerca()
+  const fm = useFiltresMultiples(CLAU_FILTRES, DEF_CONTACTES)
+  const q = consultaCerca(cercaDe(fm.filtres))
   const [unanswered, setUnanswered] = useState<Record<string, number>>({})
-  const [tipo, setTipo] = useState<'tots' | 'productors' | 'receptors'>('tots')
   const [prodSet, setProdSet] = useState<Set<string>>(new Set())
   const [entSet, setEntSet] = useState<Set<string>>(new Set())
 
@@ -61,7 +103,7 @@ export default function ContactList({ contacts, loading, error, selectedPhone, o
   // productores.phone y entidades.telefono (normalizado a solo dígitos), para el
   // filtro de tipo. Un contacto puede ser ambos (doble rol) y sale en los dos.
   useEffect(() => {
-    const norm = (p: string | null) => (p ?? '').replace(/\D/g, '')
+    const norm = normTel
     void Promise.all([
       supabase.from('productores').select('phone'),
       supabase.from('entidades').select('telefono'),
@@ -71,21 +113,47 @@ export default function ContactList({ contacts, loading, error, selectedPhone, o
     })
   }, [])
 
-  // Filtro por tipo (tots/productors/receptors) y por nombre o teléfono; luego se
-  // ordena poniendo primero los contactos con mensajes sin contestar (más
-  // pendientes arriba), conservando el resto del orden.
-  const filtrados = useMemo(() => {
-    const norm = (p: string) => p.replace(/\D/g, '')
+  // Primero el buscador (nombre, o las cifras del teléfono); sobre lo que queda, los filtros
+  // del panel con sus contadores. Luego se ordena poniendo primero los contactos con mensajes
+  // sin contestar (más pendientes arriba), conservando el resto del orden.
+  const trobats = useMemo(() => {
     const qDigits = q.replace(/\D/g, '')
-    let base = q
+    return q
       ? contacts.filter((c) =>
           casaCerca([c.name], q) ||
           (qDigits !== '' && c.phone.includes(qDigits)))
       : contacts
-    if (tipo === 'productors') base = base.filter((c) => prodSet.has(norm(c.phone)))
-    else if (tipo === 'receptors') base = base.filter((c) => entSet.has(norm(c.phone)))
-    return [...base].sort((a, b) => (unanswered[b.phone] ?? 0) - (unanswered[a.phone] ?? 0))
-  }, [contacts, q, unanswered, tipo, prodSet, entSet])
+  }, [contacts, q])
+  const defClient = useMemo<DefClient<WaContact>>(() => ({
+    dims: [
+      {
+        clau: 'tipus',
+        valor: (c) => [
+          ...(prodSet.has(normTel(c.phone)) ? ['productor'] : []),
+          ...(entSet.has(normTel(c.phone)) ? ['receptor'] : []),
+        ],
+      },
+      { clau: 'consentiment', valor: (c) => (c.opt_in ? 'si' : 'no') },
+    ],
+  }), [prodSet, entSet])
+  const { files: filtrats, facetes } = useMemo(
+    () => calculaFacetes(trobats, defClient, DEF_CONTACTES, fm.filtres),
+    [trobats, defClient, fm.filtres],
+  )
+  const filtrados = useMemo(
+    () => [...filtrats].sort((a, b) => (unanswered[b.phone] ?? 0) - (unanswered[a.phone] ?? 0)),
+    [filtrats, unanswered],
+  )
+
+  const etiqueta = useCallback((dim: string) => t(ETIQUETA_DIM[dim] ?? dim), [t])
+  const textValor = useCallback((dim: string, valor: string | null) =>
+    (valor === null ? t('msg.sense_fitxa') : t(TEXT_VALOR[`${dim}:${valor}`] ?? valor)), [t])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_CONTACTES, facetes, fm.filtres, { etiqueta, text: textValor, obertes: ['tipus'] }),
+    [facetes, fm.filtres, etiqueta, textValor],
+  )
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta, text: textValor, etiquetaRang: () => t('pf.periode'), t }))
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -118,18 +186,23 @@ export default function ContactList({ contacts, loading, error, selectedPhone, o
             {showForm ? t('c.cancel') : <><Plus className="size-4" /> {t('c.add')}</>}
           </Button>
         </div>
-        <div className="space-y-2 px-3 pb-3">
-          <Input type="search" placeholder={t('msg.search_contact')} value={cerca}
-            onChange={(e) => setCerca(e.target.value)} className="h-8" />
-          <div className="flex gap-1">
-            {(['tots', 'productors', 'receptors'] as const).map((f) => (
-              <button key={f} type="button" onClick={() => setTipo(f)}
-                className={cn('flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors',
-                  tipo === f ? 'bg-secondary text-primary' : 'text-muted-foreground hover:bg-muted')}>
-                {t(f === 'tots' ? 'msg.filter_all' : f === 'productors' ? 'msg.filter_producers' : 'msg.filter_receivers')}
-              </button>
-            ))}
-          </div>
+        {/* Tope de alto: con muchos chips, la cabecera scrollea ella sola y la lista de
+            contactos nunca se queda sin sitio. Sin margen inferior propio: el hueco del
+            listado (vacío: la lista va debajo, con su propio scroll) ya lo separa. */}
+        <div className="max-h-[40dvh] overflow-y-auto px-3">
+          <LlistatAmbFiltres
+            id="msg-pf"
+            clauPanell={CLAU_FILTRES}
+            mode="fulla"
+            fm={fm}
+            seccions={seccions}
+            textXip={textXip}
+            cerca={{ placeholder: t('msg.search_contact'), testid: 'msg-cerca' }}
+            n={loading || error ? null : filtrados.length}
+            total={contacts.length}
+          >
+            {null}
+          </LlistatAmbFiltres>
         </div>
       </div>
 
@@ -142,7 +215,7 @@ export default function ContactList({ contacts, loading, error, selectedPhone, o
         </form>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="msg-llista">
         {loading && <p className="p-4 text-sm text-muted-foreground">{t('c.loading')}</p>}
         {error && (
           <div className="p-4 text-sm text-destructive">
@@ -158,7 +231,7 @@ export default function ContactList({ contacts, loading, error, selectedPhone, o
         {filtrados.map((c) => {
           const pendientes = unanswered[c.phone] ?? 0
           return (
-            <button key={c.id} type="button" onClick={() => onSelect(c.phone)}
+            <button key={c.id} type="button" onClick={() => onSelect(c.phone)} data-testid="msg-contacte"
               className={cn('flex w-full items-center gap-2.5 border-b px-3 py-1.5 text-left hover:bg-muted/50',
                 c.phone === selectedPhone && 'bg-secondary/40')}>
               <span className={cn('size-2 shrink-0 rounded-full', c.opt_in ? 'bg-exito' : 'bg-muted-foreground')}

@@ -255,7 +255,6 @@ describe('utilidades', () => {
 
   it.each(['ca', 'es'] as const)('las claves de la exportación existen (%s)', (lang) => {
     const claus = [
-      'el.export_excel', 'el.export_excel_err', 'el.export_excel_buit', 'el.export_excel_ok', 'el.export_excel_ok_1',
       'el.export_excel_massa', 'ex.pl_titol', 'ex.pl_intro_1', 'ex.pl_intro_2', 'ex.pl_intro_5', 'ex.falta_informativa',
       ...COLUMNES_EXTRA.map((c) => `ex.h_${c.clau}`),
     ]

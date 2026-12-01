@@ -560,7 +560,7 @@ select pg_temp.ok((select bool_and(has_function_privilege('authenticated', f, 'E
                        'public.esborrar_projecte_subvencio(uuid)',
                        'public.desar_dades_espigolada(uuid,uuid,uuid,integer,integer,integer,integer,text)',
                        'public.fixar_responsable_oferta(uuid,uuid)',
-                       'public.espigolades_llistat(jsonb,integer,integer)']) f),
+                       'public.espigolades_llistat(jsonb,integer,integer,text)']) f),  -- p_ordre desde 20270627100200
                   'RPC: EXECUTE per a authenticated, mai per a anon');
 select pg_temp.ok((select bool_and(not has_table_privilege('anon', t, 'SELECT')
                                    and has_table_privilege('authenticated', t, 'SELECT')

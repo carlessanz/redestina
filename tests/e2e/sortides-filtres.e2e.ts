@@ -7,18 +7,25 @@
 //   2. Quitar un chip devuelve el total de antes.
 //   3. Elegir columnas (responsable, família) y que aparezcan; se recuerdan al volver.
 //   4. «Exporta a Excel»: el fichero lleva SOLO las filas filtradas (y las cinco hojas).
+//   5. (01-12-2026) Flechas en la cabecera: ordenar por una columna en los dos sentidos (`aria-sort`
+//      y el orden real de las filas, el de `sortides_llistat`), y los enlaces de antes (`?ordre=kg_desc`).
+//   6. (01-12-2026) Excel y PDF con un filtro y un orden: el aviso dice cuántas filas saldrán, el
+//      Excel las lleva todas en el orden de la tabla y el PDF se abre, dice cuántas son y no trae
+//      ninguna de otra modalidad.
 //
 // Solo lectura en la base, pero cuenta con las salidas del clon (varias comarcas y modalidades),
-// así que corre contra el clon y en escritorio (el panel lateral es de `lg`):
+// así que corre contra el clon y en escritorio (el panel lateral es de `lg`; nace plegado):
 //
 //   E2E_CLON=1 npx playwright test tests/e2e/sortides-filtres.e2e.ts --project escriptori
 
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inflateSync } from 'node:zlib'
 import readXlsxFile from 'read-excel-file/node'
+import { PDFDocument } from 'pdf-lib'
 import { expect, test, type Page } from '@playwright/test'
-import { entra, motiuSaltClon, sql } from './ajuda'
+import { entra, motiuSaltClon, obreFiltres, sql } from './ajuda'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -55,13 +62,70 @@ async function quiet(page: Page): Promise<void> {
   await page.waitForLoadState('networkidle')
 }
 
+/** Los productos de la página de la tabla, en el orden en que se ven («—» = sin producto). */
+function productesTaula(page: Page): Promise<string[]> {
+  return page.locator('[data-testid="es-fila"] td[data-col="producte"] > button')
+    .evaluateAll((els) => els.map((e) => (e.textContent ?? '').trim()))
+}
+
+/** Los productos que da la base para unos filtros y un orden (`p_ordre`), los `limit` primeros. */
+function productesBase(filtres: object, ordre: string, limit = 25): string[] {
+  const f = JSON.stringify(filtres).replace(/'/g, "''")
+  const out = sql(`select coalesce(string_agg(coalesce(f->>'producto', '—'), '|' order by o), '')
+    from jsonb_array_elements((public.sortides_llistat('${f}'::jsonb, '${ordre}', ${limit}, 0))->'files') with ordinality x(f, o)`)
+  return out === '' ? [] : out.split('|')
+}
+
+/**
+ * Los textos que dibuja un PDF de pdf-lib: inflar cada `stream` y leer los `<hex> Tj` (Helvetica
+ * estándar, WinAnsi ≈ latin1). Basta para buscar una cifra o una etiqueta.
+ */
+function textosPdf(bytes: Buffer): string[] {
+  const raw = bytes.toString('latin1')
+  const out: string[] = []
+  const re = /stream\r?\n/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(raw)) !== null) {
+    const inici = m.index + m[0].length
+    const fi = raw.indexOf('endstream', inici)
+    if (fi < 0) break
+    let contingut: string
+    try {
+      contingut = inflateSync(bytes.subarray(inici, fi)).toString('latin1')
+    } catch {
+      continue
+    }
+    for (const t of contingut.matchAll(/<([0-9A-Fa-f]*)>\s*Tj/g)) out.push(Buffer.from(t[1], 'hex').toString('latin1'))
+  }
+  return out
+}
+
+/**
+ * Pulsa la flecha de una columna hasta dejarla en `dir`, esperando a que cada clic se vea en el
+ * `aria-sort` antes del siguiente. (El orden va a la URL y se aplica en el render siguiente: leer
+ * el atributo justo tras el clic puede dar el de antes, y un segundo clic lo invertiría.)
+ */
+async function ordena(page: Page, col: string, dir: 'asc' | 'desc'): Promise<void> {
+  const th = page.locator(`[data-testid="es-th"][data-col="${col}"]`)
+  const objectiu = dir === 'asc' ? 'ascending' : 'descending'
+  for (let i = 0; i < 2 && (await th.getAttribute('aria-sort')) !== objectiu; i++) {
+    const abans = await th.getAttribute('aria-sort')
+    await page.getByTestId(`ordre-${col}`).click()
+    await expect(th).not.toHaveAttribute('aria-sort', abans ?? '')
+  }
+  await expect(th).toHaveAttribute('aria-sort', objectiu)
+}
+
 let zones: string[] = []
 let modalitat = ''
 
 test('filtres múltiples: dues comarques i una modalitat; els comptadors i el total quadren; treure un xip', async ({ page }) => {
   await entra(page, 'super_admin')
   await page.goto('/equip/entrades-sortides')
-  await expect(page.getByTestId('pf-panell')).toBeVisible({ timeout: 30_000 })
+  // El panel nace plegado (filtros unificados, 01-12-2026): se despliega con «Filtres».
+  await expect(page.getByTestId('pf-boto')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('pf-panell')).toHaveCount(0)
+  await obreFiltres(page)
   await expect(page.locator('[data-testid="pf-opcio"][data-dim="zona"]').first()).toBeVisible({ timeout: 30_000 })
   await quiet(page)
   const totalInicial = await xifra(page, 'sortides')
@@ -120,8 +184,7 @@ test('columnes: responsable i família apareixen, i es recorden', async ({ page 
   await entra(page, 'super_admin')
   await page.goto('/equip/entrades-sortides')
   await expect(page.getByTestId('es-fila').first()).toBeVisible({ timeout: 30_000 })
-  // Más ancho para la tabla: se pliega el panel.
-  await page.getByTestId('pf-boto').click()
+  // El panel nace plegado: toda la anchura es para la tabla.
   await expect(page.getByTestId('pf-panell')).toHaveCount(0)
 
   await page.getByTestId('es-columnes').click()
@@ -177,4 +240,94 @@ test('Excel: només les files filtrades, amb les cinc fulles', async ({ page }) 
   expect(cap).toContain('Valor (€)')
   // La hoja «Filtres» dice qué se ha filtrado.
   expect(fulles[4].data.slice(1).map((r) => String(r[1]))).toEqual(expect.arrayContaining(zones))
+})
+
+test('ordenar per columna: fletxes a la capçalera, els dos sentits i els enllaços d’abans', async ({ page }) => {
+  await entra(page, 'super_admin')
+  await page.goto('/equip/entrades-sortides')
+  await expect(page.getByTestId('es-fila').first()).toBeVisible({ timeout: 30_000 })
+  const th = (c: string) => page.locator(`[data-testid="es-th"][data-col="${c}"]`)
+  // De entrada, la fecha, más recientes primero; el desplegable de antes ya no está en escritorio.
+  await expect(th('data')).toHaveAttribute('aria-sort', 'descending')
+  await expect(th('producte')).toHaveAttribute('aria-sort', 'none')
+  await expect(page.locator('#es-ordre')).toBeHidden()
+  // Todas las columnas visibles llevan su flecha.
+  const nTh = await page.getByTestId('es-th').count()
+  await expect(page.locator('[data-testid="es-th"] [data-testid^="ordre-"]')).toHaveCount(nTh)
+
+  // Producto, ascendente: la tabla sigue a la base (que ordena sin acentos ni mayúsculas).
+  await ordena(page, 'producte', 'asc')
+  await expect(page).toHaveURL(/ordre=producte\.asc/)
+  await expect(th('data')).toHaveAttribute('aria-sort', 'none')
+  await quiet(page)
+  await expect.poll(() => productesTaula(page)).toEqual(productesBase({}, 'producte_asc'))
+  // Y al revés.
+  await ordena(page, 'producte', 'desc')
+  await expect(page).toHaveURL(/ordre=producte\.desc/)
+  await quiet(page)
+  await expect.poll(() => productesTaula(page)).toEqual(productesBase({}, 'producte_desc'))
+
+  // Una cifra: el primer clic, de más a menos.
+  await page.getByTestId('ordre-kg_sortida').click()
+  await expect(th('kg_sortida')).toHaveAttribute('aria-sort', 'descending')
+  await expect(page).toHaveURL(/ordre=kg_sortida\.desc/)
+  await quiet(page)
+  await expect.poll(() => productesTaula(page)).toEqual(productesBase({}, 'kg_sortida_desc'))
+
+  // Un enlace de antes del desplegable (`?ordre=kg_desc`) ordena igual.
+  await page.goto('/equip/entrades-sortides?ordre=kg_desc')
+  await expect(page.getByTestId('es-fila').first()).toBeVisible({ timeout: 30_000 })
+  await expect(th('kg_sortida')).toHaveAttribute('aria-sort', 'descending')
+  await expect(th('data')).toHaveAttribute('aria-sort', 'none')
+})
+
+test('Excel i PDF: les files filtrades, en l’ordre de la taula, amb l’avís abans de prémer', async ({ page }) => {
+  test.skip(zones.length < 2 || !modalitat, 'Cal la prova de filtres')
+  await entra(page, 'super_admin')
+  await page.goto(`/equip/entrades-sortides?${zones.map((z) => `f_zona=${encodeURIComponent(z)}`).join('&')}&f_modalitat=${modalitat}&ordre=producte.asc`)
+  await expect(page.getByTestId('pf-xip')).toHaveCount(3, { timeout: 30_000 })
+  await expect(page.getByTestId('es-fila').first()).toBeVisible({ timeout: 30_000 })
+  await quiet(page)
+  const total = await xifra(page, 'sortides')
+  expect(total).toBeGreaterThan(0)
+  const filtres = { zona: zones, modalitat: [modalitat] }
+  // El «N resultats» del panel no se repite (ya lo dice la franja).
+  await expect(page.getByTestId('pf-recompte')).toHaveCount(0)
+  // El aviso, a la vista antes de pulsar.
+  await expect(page.getByTestId('exp-avis')).toContainText(String(total))
+  await expect(page.getByTestId('exp-avis')).toContainText(/filtres actuals|filtros actuales/)
+
+  // Excel: tantas filas como el total filtrado, en el orden de la tabla (el de la base).
+  const dir = mkdtempSync(join(tmpdir(), 'sortides-exp-'))
+  const [xlsx] = await Promise.all([page.waitForEvent('download'), page.getByTestId('es-exporta').click()])
+  expect(xlsx.suggestedFilename()).toMatch(/^entrades-sortides-[\w-]+\.xlsx$/)
+  const camiXlsx = join(dir, xlsx.suggestedFilename())
+  await xlsx.saveAs(camiXlsx)
+  const fulles = await readXlsxFile(camiXlsx)
+  const dades = fulles[0].data
+  const cap = dades[0].map(String)
+  const files = dades.slice(1).filter((r) => r.some((c) => c !== null))
+  expect(files).toHaveLength(total)
+  const iProd = cap.indexOf('Producte')
+  expect(iProd).toBeGreaterThanOrEqual(0)
+  expect(files.map((r) => (r[iProd] === null ? '—' : String(r[iProd])))).toEqual(productesBase(filtres, 'producte_asc', 5000))
+
+  // PDF: se descarga, se abre, dice cuántas filas lleva y no trae ninguna de otra modalidad.
+  const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByTestId('exp-pdf').click()])
+  expect(pdf.suggestedFilename()).toMatch(/^entrades-sortides-\d{4}-\d{2}-\d{2}\.pdf$/)
+  const camiPdf = join(dir, pdf.suggestedFilename())
+  await pdf.saveAs(camiPdf)
+  const bytes = readFileSync(camiPdf)
+  const doc = await PDFDocument.load(bytes)
+  expect(doc.getPageCount()).toBeGreaterThanOrEqual(1)
+  const textos = textosPdf(bytes)
+  expect(textos.some((x) => x.includes(total === 1 ? '1 fila' : `${total} files`))).toBe(true)
+  // Las celdas de modalidad (columna de serie): ninguna de otra modalidad. Se mira la primera
+  // palabra (la de maquila parte en varias líneas); la cabecera del documento cita la filtrada
+  // como «Modalitat: …», que no empieza así.
+  const PRIMERA: Record<string, string> = { donacio: 'Donació', venda: 'Venda', maquila: 'Transformació' }
+  for (const [v, paraula] of Object.entries(PRIMERA)) {
+    if (v !== modalitat) expect(textos.filter((x) => x.startsWith(paraula)), `cap fila de ${v}`).toEqual([])
+  }
+  expect(textos.filter((x) => x.startsWith(PRIMERA[modalitat])).length).toBe(total)
 })

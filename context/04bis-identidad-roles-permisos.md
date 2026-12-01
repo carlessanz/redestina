@@ -1054,7 +1054,7 @@ en `message`.
 | `fixar_propietari_envasos(p_excedente, p_propietari)` | Cambiar la sugerencia del trigger | `oferta_inexistent`, `propietari_invalid`, `sense_retorn` |
 | `registrar_retorn_envasos(p_canalizacion, p_quantitat, p_data, p_nota)` | Retorno parcial o total (`p_data` null = hoy) | `canalitzacio_inexistent`, `canalitzacio_anulada`, `sense_retorn`, `sense_envasos`, `quantitat_invalida`, `data_futura`, `data_anterior_recollida`, `excedeix_pendents`, `nota_llarga` |
 | `anular_retorn_envasos(p_retorn, p_motiu)` | Anular un movimiento | `retorn_inexistent`, `ja_anulat`, `cal_motiu`, `motiu_llarg` |
-| `envasos_seguiment(p_filtres jsonb, p_limit 1..500, p_offset)` | `{total, totals{lliurats, retornats, pendents}, files[]}`; totales de todo lo filtrado | `filtre_desconegut`, `filtre_invalid`, `estat_invalid`, `propietari_invalid`, `rang_invertit`, `limit_invalid`, `offset_invalid` |
+| `envasos_seguiment(p_filtres jsonb, p_limit 1..500, p_offset, p_ordre)` (01-12: `p_ordre` al final) | `{total, totals{lliurats, retornats, pendents}, files[]}`; totales de todo lo filtrado | `filtre_desconegut`, `filtre_invalid`, `estat_invalid`, `propietari_invalid`, `rang_invertit`, `limit_invalid`, `offset_invalid` |
 | `registrar_operacio_realitzada(… , p_retorn_envasos boolean, p_envasos_propietari text)` | Drop + create; las `caixes` de cada destinatario llegan a `caixes_entregades` | `propietari_invalid`, `sense_retorn` |
 
 **Errores comunes al guardar envases** (interna `desar_envasos_recollida`): `envasos_invalids` (0..100000),
@@ -1085,7 +1085,7 @@ Todas `security definer`. Errores `22023` en este orden, después del `42501`.
 | `esborrar_projecte_subvencio(p_id)` | `pot_aprovar` | `{id, accio: esborrat·desactivat, usos}` | `projecte_inexistent` |
 | `desar_dades_espigolada(p_excedente, p_projecte, p_entitat_social, p_totals, p_nous, p_homes, p_dones, p_observacions)` | `es_intern` | la fila | `oferta_inexistent`, `no_es_espigolada`, `projecte_inexistent`, `projecte_inactiu`, `entitat_inexistent`, `entitat_no_social`, `participants_incoherents`, `observacions_llargues` |
 | `fixar_responsable_oferta(p_excedente, p_responsable)` | `es_intern` | `{excedente_id, responsable_id, responsable_nom}` | `oferta_inexistent`, `cal_responsable`, `responsable_no_equip` |
-| `espigolades_llistat(p_filtres jsonb, p_limit 1..500, p_offset)` | `es_intern` | `{total, totals, files[sortides[]]}` | `filtre_invalid`, `filtre_desconegut`, `estat_invalid`, `rang_invertit`, `limit_invalid`, `offset_invalid` |
+| `espigolades_llistat(p_filtres jsonb, p_limit 1..500, p_offset, p_ordre)` (01-12: `p_ordre` al final) | `es_intern` | `{total, totals, files[sortides[]]}` | `filtre_invalid`, `filtre_desconegut`, `estat_invalid`, `rang_invertit`, `limit_invalid`, `offset_invalid` |
 
 - **Sin sesión** (`service_role`) todas pasan la guarda. Las tablas no admiten escritura directa (sin GRANT → `42501`).
 - **`desar_projecte_subvencio`**: sin `p_id` es un alta (`p_actiu` null = activo); con `p_id`, una edición (`p_actiu` null
@@ -1165,3 +1165,69 @@ p_espigolada, p_subcausa, p_observacions, p_retorn_envasos, p_envasos_propietari
   `{"linia": n, "producto": "…"}` (JSON en texto); la interfaz marca esa tarjeta.
 - Devuelve las ofertas, canalizaciones y albaranes de cada línea más la `disponibilitat`.
 - Arnés: `OPERACIO_MULTIPLE_*` (clon **2.917/2.917 y 43 sin datos**). Prueba: `scripts/sql/prova-operacio-multiple.sql`.
+
+## Filtros unificados: facetas y orden por columna en servidor (01-12-2026, `20270627100000`…`100400`)
+
+Para el panel de filtros unificado (`context/06ter`), la ordenación por columna y la exportación de lo filtrado. Patrón de
+`sortides_*`: internas `*_filtres_norm` (valida) → `*_files` (todas las filas con `falla text[]`), y las RPC de listado y de
+facetas encima. Interna común `ordre_llistat(p_ordre, p_columnes)` (lista blanca, sin SQL dinámico; `22023 ordre_invalid`).
+Todas `es_intern` (guarda antes de validar); internas sin `authenticated`. `envasos_seguiment` y `espigolades_llistat`:
+drop + create con `p_ordre` al final (el publicado llama por nombre, sin PGRST203); las de interacciones y el Històric de
+ofertas son NUEVAS (las viejas `interaccions_llistat`/`_opcions` se quedan para el frontend publicado: deuda 234). Pruebas
+`scripts/sql/prova-{sortides-ordre,envasos-facetes,espigolades-facetes,interaccions-filtres,ofertes-historic}.sql` (ayudantes en
+`prova-llistats-comu.sql`); paridad JSON idéntica con las versiones anteriores. Tras aplicar 100100 y 100200, `notify pgrst`.
+
+Comunes: solo equipo (`es_intern`; externos 42501). `p_filtres` objeto JSON; clave ausente/null/lista vacía/texto
+en blanco = sin filtro; listas de textos o `null`; **`null` dentro de una lista abierta = filas sin valor**; uuid
+normalizados. Facetas: `{<dim>: [{valor, etiqueta, n, seleccionat, kg?}]}`; una fila cuenta para d si solo falla d;
+lo marcado sale con n 0; ordenadas por etiqueta sin acentos, nulos al final; en las listas cerradas `etiqueta` es el
+valor crudo (el frontend traduce y reordena). `p_ordre` = `<col>_(asc|desc)`, nulos al final; `null` = orden de hoy.
+Errores `22023` con el código al principio del `message`; `ordre_invalid` el último.
+Tras publicar 100100 y 100200 hace falta `notify pgrst, 'reload schema'`.
+
+## sortides_llistat(p_filtres, p_ordre, p_limit 1-5000, p_offset) — misma firma y salida
+`p_ordre`: heredados `data_desc` (defecto), `data_asc`, `kg_desc`→`kg_sortida_desc`, `ofertant|receptor|producte`→`_asc`;
+nuevos `<col>_asc|desc` con col ∈ data, ofertant, producte, varietat, familia, receptor, kg_sortida, kg_recollits,
+modalitat, tipus_operacio, estat, causa, subcausa, zona, responsable, projecte, coste_kg, valor_cost (= claves de
+`COLUMNES_TAULA` de `src/lib/sortidesAnalisi.ts`).
+
+## envasos_seguiment(p_filtres, p_limit 1-500 = 25, p_offset = 0, p_ordre = null) — salida igual que hoy
+`{total, totals{lliurats, retornats, pendents}, files[…]}`. Filtros: `estat[]` cerrada (pendent, parcial, retornat,
+sense_recompte; alias `per_retornar` = pendent+parcial), `propietari[]` cerrada (ofertant, fundacio; sin null),
+`entitat[]`/`ofertant[]` uuid, `producte[]` texto (nuevo), `desde`/`hasta` (fecha de recogida), `cerca` (sin acentos).
+Orden: `producte, ofertant, entitat, data, lliurats, retornats, pendents, previst, propietari, estat`.
+**envasos_facetes(p_filtres)** → `{estat, propietari, entitat, ofertant, producte}` (sin kg).
+Errores: filtre_invalid → filtre_desconegut|filtre_invalid → estat_invalid → propietari_invalid → rang_invertit →
+limit_invalid → offset_invalid → ordre_invalid.
+
+## espigolades_llistat(p_filtres, p_limit 1-500 = 25, p_offset = 0, p_ordre = null) — salida igual que hoy
+`{total, totals{espigolades, kg_total, kg_canalitzats, kg_conciliats, participants_*, sense_participants}, files[… sortides[…]]}`.
+Filtros: `desde`/`hasta` (data), `projecte[]`/`responsable[]`/`productor[]` uuid, `comarca[]` texto, `estat[]` cerrada
+(9 estados de la oferta; sin el filtro no salen esborrany ni cancelada), `cerca`, `sense_participants` booleano (como hoy)
+**o** `participants[]` cerrada `sense|amb` (no los dos). Orden: `data, producte, productor, lloc, kg, projecte,
+participants, responsable, estat`.
+**espigolades_facetes(p_filtres)** → `{projecte, responsable, productor, comarca, estat, participants}` con `kg`.
+
+## interaccions_filtrades(p_vista, p_filtres = '{}', p_ordre = null, p_limit 1-1000 = 25, p_offset = 0) — NUEVA
+Fila idéntica a `interaccions_llistat` (`src/lib/interaccions.ts`). `p_vista`: pendents | historial | previsions.
+Filtros: `desde`/`hasta` (día de la interacción, Madrid), `prev_desde`/`prev_hasta` (previsio_data), `cerca`,
+`entitat[]` (uuid de la organización), `responsable[]` uuid, `comarca[]` y `municipi[]` (código INE; antes mezclados en
+`p_zona`), `producte[]`, `tipus[]` cerrada (prospeccio, captacio, operativa, incidencia, documentacio, altres, seguiment),
+`estat[]` cerrada (sense, pendent, vencut, fet: el «pendent» de hoy es `["pendent","vencut"]`, lo combina el frontend).
+Orden por vista: pendents `propera_data` (defecto asc), `entitat`, `tipus`; historial `data` (defecto desc), `entitat`,
+`tipus`, `responsable`; previsions `previsio_data` (defecto asc), `entitat`, `producte`, `kg`, `ubicacio`.
+**interaccions_facetes(p_vista, p_filtres)** → `{entitat, comarca, municipi, tipus, responsable, producte, estat,
+comptes: {pendents, historial, previsions}}` (facetas de la vista; `comptes` con todos los filtros: sustituye a las tres
+llamadas de hoy). Etiqueta de municipi = nombre. Las viejas `interaccions_llistat`/`_opcions` siguen (frontend publicado).
+
+## ofertes_historic_llistat(p_filtres = '{}', p_ordre = null, p_limit 1-1000 = 25, p_offset = 0) — NUEVA
+`{total, total_sense_filtres, totals{ofertes, kg_total, kg_canalitzats}, files[]}`; fila = `excedentes.*` +
+`productores: {name, empresa}|null` + `kg_canalitzats` (sustituye a `kgPerOferta` y la 2ª consulta) + `zona` (comarca
+efectiva). `total_sense_filtres` sustituye al count de la consulta de opciones con tope 1.000.
+Filtros: `estat[]` cerrada (cerrada, cancelada), `producte[]` texto, `productor[]` uuid, `modalitat[]` cerrada (donacio,
+venda, maquila; **admite null** = sin modalidad; multivalor), `tipus_operacio[]` cerrada, `comarca[]`, `desde`/`hasta`
+(día de tancada_at, Madrid; una cancelada no sale si hay rango), `cerca` (referencia, producto, variedad y ofertante).
+Orden: defecto `tancada_desc`; heredados `recent` = tancada_desc, `antiga` = tancada_asc; columnas `tancada,
+disponibilitat, ofertant, producte, kg, progres, estat`.
+**ofertes_historic_facetes(p_filtres)** → `{estat, producte, productor, modalitat, tipus_operacio, comarca}` con `kg`
+(modalitat multivalor: Σ n puede pasar del total).

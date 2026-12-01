@@ -56,9 +56,10 @@ test('el interés asistido deja la misma respuesta y la misma canalización que 
   expect(sql(`select canal from oferta_respuestas where excedente_id = '${propia}'`)).toBe('panel')
   expect(sql(`select canal from oferta_respuestas where excedente_id = '${assistida}'`)).toBe('asistido')
 
-  // Las mismas guardas: el equipo tampoco pide más kilos que la oferta ni una hora pasada.
+  // Las mismas guardas: el equipo tampoco pide más kilos que la oferta. Una fecha pasada sí la
+  // admite desde el 30-11 (3.5.D, `20270622200000`), pero solo dentro del ejercicio en curso.
   expect(() => sqlCom('super_admin', `select manifestar_interes_assistit('${assistida}', '${ent}', 500)`)).toThrow(/kg_maxim/)
-  expect(() => sqlCom('super_admin', `select manifestar_interes_assistit('${assistida}', '${ent}', 10, null, null, null, now() - interval '3 days')`)).toThrow(/hora_passada/)
+  expect(() => sqlCom('super_admin', `select manifestar_interes_assistit('${assistida}', '${ent}', 10, null, null, null, now() - interval '2 years')`)).toThrow(/fora_exercici/)
 
   // Aprobadas las dos, nacen dos canalizaciones iguales.
   for (const exc of [propia, assistida]) {

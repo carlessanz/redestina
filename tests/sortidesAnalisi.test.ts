@@ -10,12 +10,15 @@
 import { describe, expect, it } from 'vitest'
 import { DICTS } from '../src/lib/i18n'
 import {
-  AGRUPACIONS, COLUMNES_EXCEL, COLUMNES_TAULA, MAX_COLUMNES, ORDRES, SELECCIO_PER_DEFECTE, clauDimensio, clauErrorSortides,
-  clauOrdre, clauPer, columna, columnesVisibles, commutaColumna, fullaEnvasos, fullaEspigolades, fullaFiltres,
-  fullaResumAnalisi, fullaSortidesAnalisi, llegeixFacetes, llegeixFilaSortida, llegeixLlistat, llegeixOrdre, llegeixPer,
-  llegeixResumSortides, llibreAnalisi, nomFitxerAnalisi, normalitzaSeleccio, opcionsVisibles, ordenaOpcions, puntDe,
-  resumBuitSortides, textGrupPer, textOpcio, textProjecteONull, textTrimestre,
+  AGRUPACIONS, AMPLE_CARACTER_CAPCALERA, COLS_ORDRE_SORTIDES, PADDING_CAPCALERA, ampleMinCapcalera, COLUMNES_EXCEL, COLUMNES_TAULA, EQUIVALENCIES_ORDRE_SORTIDES, MAX_COLUMNES,
+  ORDRE_SORTIDES_PER_DEFECTE, SELECCIO_PER_DEFECTE, clauDimensio, clauErrorSortides, clauPer, colsPdfSortides, columna,
+  columnesVisibles, commutaColumna, defPdfSortides, fullaEnvasos, fullaEspigolades, fullaFiltres, fullaResumAnalisi,
+  fullaSortidesAnalisi, llegeixFacetes, llegeixFilaSortida, llegeixLlistat, llegeixPer, llegeixResumSortides,
+  llibreAnalisi, nomFitxerAnalisi, normalitzaSeleccio, opcionsVisibles, ordenaOpcions, puntDe, resumBuitSortides,
+  textGrupPer, textOpcio, textOrdreSortides, textProjecteONull, textTrimestre,
 } from '../src/lib/sortidesAnalisi'
+import { aParamServidor, alterna, llegeixOrdreUrl } from '../src/lib/ordreTaula'
+import { textValor } from '../src/lib/exportLlistat'
 import { DIMENSIONS_SORTIDES } from '../src/lib/filtresMultiples'
 import type { SortidaFila } from '../src/types'
 
@@ -106,10 +109,21 @@ describe('agrupaciones y orden', () => {
     for (const a of AGRUPACIONS) expect(llegeixPer(a)).toBe(a)
   })
 
-  it('el orden: data_desc por defecto', () => {
-    expect(llegeixOrdre(null)).toBe('data_desc')
-    expect(llegeixOrdre('kg_desc')).toBe('kg_desc')
-    expect(llegeixOrdre('xx')).toBe('data_desc')
+  it('el orden por columna: data desc por defecto; los valores de antes siguen valiendo', () => {
+    const opts = { perDefecte: ORDRE_SORTIDES_PER_DEFECTE, equivalencies: EQUIVALENCIES_ORDRE_SORTIDES }
+    // Las columnas que ordenan son las del registro (= la lista blanca de `sortides_llistat`).
+    expect(COLS_ORDRE_SORTIDES.map((c) => c.col)).toEqual(COLUMNES_TAULA.map((c) => c.clau))
+    expect(llegeixOrdreUrl(null, COLS_ORDRE_SORTIDES, opts)).toEqual({ col: 'data', dir: 'desc' })
+    expect(llegeixOrdreUrl('xx', COLS_ORDRE_SORTIDES, opts)).toEqual({ col: 'data', dir: 'desc' })
+    expect(llegeixOrdreUrl('kg_desc', COLS_ORDRE_SORTIDES, opts)).toEqual({ col: 'kg_sortida', dir: 'desc' })
+    expect(llegeixOrdreUrl('receptor', COLS_ORDRE_SORTIDES, opts)).toEqual({ col: 'receptor', dir: 'asc' })
+    expect(llegeixOrdreUrl('valor_cost.asc', COLS_ORDRE_SORTIDES, opts)).toEqual({ col: 'valor_cost', dir: 'asc' })
+    // Al servidor, `<col>_<dir>`; el primer clic: texto asc, cifras y fecha desc.
+    expect(aParamServidor(ORDRE_SORTIDES_PER_DEFECTE)).toBe('data_desc')
+    expect(alterna(ORDRE_SORTIDES_PER_DEFECTE, 'producte', COLS_ORDRE_SORTIDES)).toEqual({ col: 'producte', dir: 'asc' })
+    expect(alterna(ORDRE_SORTIDES_PER_DEFECTE, 'kg_recollits', COLS_ORDRE_SORTIDES)).toEqual({ col: 'kg_recollits', dir: 'desc' })
+    expect(alterna(ORDRE_SORTIDES_PER_DEFECTE, 'data', COLS_ORDRE_SORTIDES)).toEqual({ col: 'data', dir: 'asc' })
+    expect(textOrdreSortides({ col: 'kg_sortida', dir: 'desc' }, t)).toBe(`${t('sort.x_kg_sortida')} (descendent)`)
   })
 
   it('el texto de cada grupo', () => {
@@ -183,8 +197,37 @@ describe('columnas', () => {
     expect(columnesVisibles(SELECCIO_PER_DEFECTE, 2000, 'xl').amagades).toEqual([])
     // El producto entra siempre, aunque no quepa.
     expect(columnesVisibles(['producte'], 10, 'base').visibles).toEqual(['producte'])
+    // Con la flecha de ordenar, la cabecera cuenta: palabra más larga + flecha + relleno.
+    expect(ampleMinCapcalera('Entitat productora', 18)).toBe(Math.ceil(10 * AMPLE_CARACTER_CAPCALERA) + 18 + PADDING_CAPCALERA)
+    expect(ampleMinCapcalera('kg', 18)).toBeLessThan(columna('kg_sortida').minAmple)
+    const capcalera = { text: (c: string) => (c === 'kg_sortida' ? 'kg' : t(columna(c as never).etiqueta)), ampleFletxa: 18 }
+    // Un móvil de 390 px (302 de tabla) sigue viendo los kilos; «Entitat productora» pide algo más.
+    expect(columnesVisibles(SELECCIO_PER_DEFECTE, 302, 'base', capcalera).visibles).toEqual(['ofertant', 'producte', 'kg_sortida'])
+    expect(columnesVisibles(SELECCIO_PER_DEFECTE, 276, 'base').visibles).toEqual(['ofertant', 'producte', 'kg_sortida'])
+    expect(columnesVisibles(SELECCIO_PER_DEFECTE, 276, 'base', capcalera).visibles).toEqual(['ofertant', 'producte'])
+    // A 1280 px (911 de tabla), las ocho de siempre caben con sus flechas.
+    expect(columnesVisibles(SELECCIO_PER_DEFECTE, 911, 'xl', capcalera).amagades).toEqual([])
     expect(puntDe(true, true, false)).toBe('lg')
     expect(puntDe(false, false, false)).toBe('base')
+  })
+})
+
+describe('PDF', () => {
+  const fila: SortidaFila = llegeixFilaSortida(FILA_RPC)
+
+  it('las columnas elegidas, en el orden del registro, con el texto de la celda', () => {
+    const cols = colsPdfSortides(['estat', 'data', 'kg_sortida', 'xx' as never], t)
+    // La selección normalizada: con el producto (obligatorio) y en el orden del registro.
+    expect(cols.map((c) => c.clau)).toEqual(['data', 'producte', 'kg_sortida', 'estat'])
+    expect(cols.every((c) => (c.pdf?.pes ?? 0) > 0)).toBe(true)
+    expect(cols.find((c) => c.clau === 'kg_sortida')?.pdf?.alinea).toBe('dreta')
+    expect(cols.map((c) => c.capcalera)).toEqual([t('sort.x_data'), t('sort.x_producte'), t('sort.x_kg_sortida'), t('sort.x_estat')])
+    const data = cols.find((c) => c.clau === 'data')!
+    expect(textValor(data, fila)).toMatch(/^\d{2}\/\d{2}\/\d{4}$/)
+    const def = defPdfSortides(SELECCIO_PER_DEFECTE, tDe('es'))
+    expect(def.nom).toBe('entrades-sortides')
+    expect(def.titol).toBe('Entradas y salidas · Salidas')
+    expect(def.columnes).toHaveLength(SELECCIO_PER_DEFECTE.length)
   })
 })
 
@@ -237,7 +280,7 @@ describe('Excel', () => {
 describe('etiquetas', () => {
   it.each(['ca', 'es'] as const)('todas las claves existen en %s', (lang) => {
     const claus = [
-      ...ORDRES.map(clauOrdre), ...AGRUPACIONS.map(clauPer), ...DIMENSIONS_SORTIDES.map(clauDimensio),
+      ...AGRUPACIONS.map(clauPer), 'ord.opcio', 'ord.asc', 'ord.desc', ...DIMENSIONS_SORTIDES.map(clauDimensio),
       ...COLUMNES_TAULA.map((c) => c.etiqueta), ...COLUMNES_EXCEL.map((c) => c.capcalera),
       'es2.full_espigolades', 'es2.full_envasos', 'es2.full_filtres', 'es2.x_filtre', 'es2.x_valor_filtre', 'es2.sense_filtres',
       'es2.sense_familia', 'es2.sense_causa', 'es2.sense_responsable', 'es2.sense_projecte', 'es2.err_filtre',

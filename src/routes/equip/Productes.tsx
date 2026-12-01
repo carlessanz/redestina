@@ -26,9 +26,13 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { CirclePlus, Pencil, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useT } from '../../lib/i18n'
-import { casaCerca } from '../../lib/cerca'
-import { useCerca } from '../../hooks/useCerca'
-import { usePuntTall } from '../../hooks/usePuntTall'
+import { useAmpleElement } from '../../hooks/useAmpleElement'
+import { useFiltresMultiples } from '../../hooks/useFiltresMultiples'
+import { useOrdreTaula } from '../../hooks/useOrdreTaula'
+import type { DefinicioFiltres, XipDef } from '../../lib/filtresDef'
+import { calculaFacetes, type DefClient } from '../../lib/facetesClient'
+import { partsXip, seccionsDe, textXipDe } from '../../lib/seccionsFiltres'
+import { ordenaFiles, type ColOrdre, type Ordre } from '../../lib/ordreTaula'
 import { textError } from '../../lib/textError'
 import { useAppContext } from '../../hooks/useAppContext'
 import { esborrarCostProducte, eurKg, fixarCostProducte } from '../../lib/tancament'
@@ -40,6 +44,9 @@ import { IconaProducte } from '../../components/FotosOferta'
 import DialegMotiu from '../../components/DialegMotiu'
 import BotoIcona from '../../components/BotoIcona'
 import { FilaClicable } from '../../components/FilaClicable'
+import LlistatAmbFiltres from '../../components/filtres/LlistatAmbFiltres'
+import CapOrdenable from '../../components/taula/CapOrdenable'
+import SelectorOrdre from '../../components/taula/SelectorOrdre'
 import PestanyaPreus from '../../components/preus/PestanyaPreus'
 import PestanyaCarregues from '../../components/preus/PestanyaCarregues'
 import DialegNouProducte from '../../components/preus/DialegNouProducte'
@@ -67,6 +74,56 @@ function num(v: string): number | null {
   const n = Number(s.replace(',', '.'))
   return Number.isNaN(n) ? null : n
 }
+
+/**
+ * Una fila del catálogo con lo que se pinta ya resuelto: el coste manual, el precio validado
+ * vigente y, si no tiene ninguno, por qué (filtros y flechas leen de aquí).
+ */
+interface FilaCataleg {
+  p: Producte
+  c: CosteProducto | undefined
+  v: PreuVigent | undefined
+  /** «Sense cost»: por qué (solo Mercabarna = sale el día 1 del mes siguiente). */
+  motiuSense: string | null
+}
+
+// --- Filtros del catálogo (filtros unificados, 01-12-2026) --------------------------------------
+// El botón «Només els que ja en tenen» pasó al panel como «Cost de referència: Amb cost / Sense
+// cost», con la familia. Se recuerda en este navegador, no en la URL (las otras pestañas tienen
+// los suyos).
+const CLAU_FILTRES_CATALEG = 'equip-productes'
+const DEF_CATALEG: DefinicioFiltres = {
+  dimensions: [
+    { clau: 'cost', tipus: 'tancada', valors: ['amb', 'sense'] },
+    { clau: 'familia', tipus: 'oberta' },
+  ],
+  rangs: [],
+}
+const DC_CATALEG: DefClient<FilaCataleg> = {
+  dims: [
+    { clau: 'cost', valor: (f) => (f.v || f.c ? 'amb' : 'sense') },
+    { clau: 'familia', valor: (f) => f.p.familia },
+  ],
+  cerca: (f) => [f.p.nombre, f.p.familia],
+}
+const ETIQUETA_DIM_CATALEG: Record<string, string> = { cost: 'cost.c_cost', familia: 'preu.f_family' }
+const OBERTES_CATALEG = ['cost', 'familia']
+
+// --- Orden por columna ----------------------------------------------------------------------------
+/** El de siempre (familia y nombre, el de la consulta): ninguna flecha activa al entrar. */
+const ORDRE_CATALEG_DEFECTE: Ordre = { col: 'defecte', dir: 'asc' }
+// Columnas por el ancho del CONTENEDOR (`@container`), no de la ventana: el panel de filtros
+// abierto se come ~270 px. Icono desde `@sm` (384 px), «Actualitzat» y las acciones en fila desde
+// `@xl` (576) y «Motiu» desde `@3xl` (768). Por debajo de `@3xl`, el desplegable «Ordena».
+const AMPLE_ICONA = 384
+const AMPLE_ACTUALITZAT = 576
+const AMPLE_TOTES_CATALEG = 768
+const COLS_CATALEG: readonly ColOrdre<FilaCataleg>[] = [
+  { col: 'producte', tipus: 'text', valor: (f) => f.p.nombre },
+  { col: 'cost', tipus: 'nombre', valor: (f) => (f.v ? f.v.eur_kg : f.c ? f.c.coste_kg : null) },
+  { col: 'motiu', tipus: 'text', valor: (f) => f.c?.motivo ?? f.motiuSense },
+  { col: 'actualitzat', tipus: 'data', valor: (f) => f.c?.updated_at ?? null },
+]
 
 const PESTANYES = ['cataleg', 'preus', 'carregues'] as const
 type Pestanya = typeof PESTANYES[number]
@@ -178,9 +235,8 @@ function Cataleg({ productes, errorProductes, potAprovar, esSuperAdmin }: PropsC
   const [fontsDe, setFontsDe] = useState<Map<string, Set<string>>>(new Map())
   const [carregant, setCarregant] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const { cerca, setCerca, q } = useCerca()
-  /** Solo los productos que ya tienen coste; apagado, salen todos los del catálogo. */
-  const [nomesAmbCost, setNomesAmbCost] = useState(false)
+  const fm = useFiltresMultiples(CLAU_FILTRES_CATALEG, DEF_CATALEG)
+  const ord = useOrdreTaula({ cols: COLS_CATALEG, perDefecte: ORDRE_CATALEG_DEFECTE })
   const [ocupat, setOcupat] = useState(false)
 
   /** Producto sobre el que se está tecleando un coste (fila abierta). */
@@ -188,9 +244,10 @@ function Cataleg({ productes, errorProductes, potAprovar, esSuperAdmin }: PropsC
   const [valor, setValor] = useState('')
   const [motiu, setMotiu] = useState('')
   const [esborrant, setEsborrant] = useState<string | null>(null)
-  // La fila de editar ocupa las columnas VISIBLES, que cambian con el ancho (usePuntTall).
-  const columnes = 2 + Number(usePuntTall('sm')) + Number(usePuntTall('md'))
-    + Number(usePuntTall('xl')) + Number(potAprovar)
+  // La fila de editar ocupa las columnas VISIBLES, que cambian con el ancho del contenedor.
+  const [refTaula, ampleTaula] = useAmpleElement()
+  const columnes = 2 + Number(ampleTaula >= AMPLE_ICONA) + Number(ampleTaula >= AMPLE_ACTUALITZAT)
+    + Number(ampleTaula >= AMPLE_TOTES_CATALEG) + Number(potAprovar)
 
   const carrega = useCallback(async () => {
     const { data, error: err } = await supabase
@@ -242,12 +299,31 @@ function Cataleg({ productes, errorProductes, potAprovar, esSuperAdmin }: PropsC
     [vigents, perProducte],
   )
 
-  const files = useMemo(() => {
-    return productes.filter((p) => {
-      if (nomesAmbCost && !ambPreu(p.nombre)) return false
-      return casaCerca([p.nombre, p.familia], q)
-    })
-  }, [productes, ambPreu, q, nomesAmbCost])
+  const totes = useMemo((): FilaCataleg[] => productes.map((p) => {
+    const c = perProducte[p.nombre]
+    const v = vigents.get(p.nombre)
+    const fp = fontsDe.get(p.nombre)
+    const motiuSense = v || c ? null
+      : fp?.has('gencat') ? t('preu.motiu_gencat_sense_dades')
+      : fp?.has('mercabarna') ? t('preu.motiu_mercabarna_mes_obert')
+      : t('preu.motiu_manual')
+    return { p, c, v, motiuSense }
+  }), [productes, perProducte, vigents, fontsDe, t])
+  const { files: filtrades, facetes } = useMemo(
+    () => calculaFacetes(totes, DC_CATALEG, DEF_CATALEG, fm.filtres), [totes, fm.filtres])
+  const files = useMemo(() => ordenaFiles(filtrades, COLS_CATALEG, ord.ordre), [filtrades, ord.ordre])
+  const textValor = useCallback((dim: string, v: string | null): string => {
+    if (v === null) return t('pf.sense_valor')
+    if (dim === 'cost') return t(v === 'amb' ? 'cost.f_amb_cost' : 'cost.missing')
+    return v
+  }, [t])
+  const etiquetaDim = useCallback((dim: string) => t(ETIQUETA_DIM_CATALEG[dim] ?? dim), [t])
+  const seccions = useMemo(
+    () => seccionsDe(DEF_CATALEG, facetes, fm.filtres, { etiqueta: etiquetaDim, text: textValor, obertes: OBERTES_CATALEG }),
+    [facetes, fm.filtres, etiquetaDim, textValor],
+  )
+  const textXip = (x: XipDef) =>
+    textXipDe(x, partsXip(x, { etiqueta: etiquetaDim, text: textValor, etiquetaRang: () => t('pf.periode'), t }))
 
   const senseCost = useMemo(
     () => productes.filter((p) => !ambPreu(p.nombre)).length,
@@ -294,19 +370,6 @@ function Cataleg({ productes, errorProductes, potAprovar, esSuperAdmin }: PropsC
             {t('cost.blocking_hint')}
           </div>
 
-          <div className="grid grid-cols-1 gap-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="cost-cerca">{t('c.search')}</Label>
-              <Input
-                id="cost-cerca"
-                type="search"
-                value={cerca}
-                onChange={(e) => setCerca(e.target.value)}
-                placeholder={t('cost.search')}
-              />
-            </div>
-          </div>
-
           <div className="flex flex-wrap items-center gap-3">
             <Badge className="bg-secondary text-secondary-foreground">
               {t('cost.with_cost', { n: productes.length - senseCost })}
@@ -314,158 +377,173 @@ function Cataleg({ productes, errorProductes, potAprovar, esSuperAdmin }: PropsC
             <Badge className={senseCost > 0 ? 'bg-aviso-fondo text-aviso' : 'bg-exito-fondo text-exito'}>
               {t('cost.without_cost', { n: senseCost })}
             </Badge>
-            <Button
-              size="sm"
-              variant={nomesAmbCost ? 'default' : 'outline'}
-              className="h-11 whitespace-normal md:h-8"
-              onClick={() => setNomesAmbCost((v) => !v)}
-            >
-              {t('cost.only_with_cost')}
-            </Button>
           </div>
 
-          {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
-          {(error || errorProductes) && <p className="text-sm text-destructive">{t('c.load_error')}</p>}
-          {!potAprovar && <p className="text-sm text-muted-foreground">{t('cost.readonly')}</p>}
+          <LlistatAmbFiltres
+            id="cost-pf"
+            fm={fm}
+            seccions={seccions}
+            textXip={textXip}
+            cerca={{ placeholder: t('cost.search'), testid: 'cost-cerca' }}
+            n={carregant ? null : files.length}
+            total={productes.length}
+            eines={(
+              // Con alguna columna escondida (y su flecha), el orden también como desplegable.
+              ampleTaula > 0 && ampleTaula < AMPLE_TOTES_CATALEG && (
+              <SelectorOrdre id="cost-ordre" className="w-full sm:w-72" ordre={ord.ordre} onCanvi={ord.posa}
+                perDefecte={ORDRE_CATALEG_DEFECTE} cols={[
+                  { col: 'producte', etiqueta: t('cost.c_product') },
+                  { col: 'cost', etiqueta: t('cost.c_cost') },
+                  { col: 'motiu', etiqueta: t('cost.c_reason') },
+                  { col: 'actualitzat', etiqueta: t('cost.c_updated') },
+                ]} />
+              )
+            )}
+          >
+            {carregant && <p className="text-sm text-muted-foreground">{t('c.loading')}</p>}
+            {(error || errorProductes) && <p className="text-sm text-destructive">{t('c.load_error')}</p>}
+            {!potAprovar && <p className="text-sm text-muted-foreground">{t('cost.readonly')}</p>}
 
-          {!carregant && files.length === 0 && (
-            <p className="text-sm text-muted-foreground">{t('cost.no_match')}</p>
-          )}
+            {!carregant && files.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t('cost.no_match')}</p>
+            )}
 
-          {/* El criterio de las tablas (03-11-2026, AGENTS.md §2): cabe sin scroll horizontal
-              —en móvil quedan producto, coste y acciones; la familia va bajo el nombre, la
-              fecha sale desde `md` y el motivo desde `xl`—, títulos centrados y acciones en
-              iconos con tooltip. Editar abre una fila debajo con los dos campos. */}
-          {files.length > 0 && (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="hidden w-14 sm:table-cell"><span className="sr-only">{t('prod.c_photo')}</span></TableHead>
-                  <TableHead className="text-center whitespace-normal">{t('cost.c_product')}</TableHead>
-                  <TableHead className="w-24 text-center whitespace-normal sm:w-32">{t('cost.c_cost')}</TableHead>
-                  <TableHead className="hidden text-center whitespace-normal xl:table-cell">{t('cost.c_reason')}</TableHead>
-                  <TableHead className="hidden w-28 text-center whitespace-normal md:table-cell">{t('cost.c_updated')}</TableHead>
-                  {potAprovar && (
-                    <TableHead className="w-15 text-center whitespace-normal md:w-22">
-                      <span className="sr-only md:not-sr-only">{t('doc.c_actions')}</span>
-                    </TableHead>
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {files.map((p) => {
-                  const c = perProducte[p.nombre]
-                  const v = vigents.get(p.nombre)
-                  // Sin precio: por qué (solo Mercabarna = sale el día 1 del mes siguiente).
-                  const fp = fontsDe.get(p.nombre)
-                  const motiuSense = v || c ? null
-                    : fp?.has('gencat') ? t('preu.motiu_gencat_sense_dades')
-                    : fp?.has('mercabarna') ? t('preu.motiu_mercabarna_mes_obert')
-                    : t('preu.motiu_manual')
-                  const obert = editant === p.nombre
-                  return (
-                    <Fragment key={p.nombre}>
-                      <FilaClicable className={obert ? 'bg-muted/50' : undefined} to={rutaProducte(p.nombre)}>
-                        <TableCell className="hidden sm:table-cell">
-                          <Link to={rutaProducte(p.nombre)} aria-label={t('prod.open', { p: p.nombre })}>
-                            <IconaProducte producto={p.nombre} familia={p.familia} className="size-10" />
-                          </Link>
-                        </TableCell>
-                        <TableCell className="whitespace-normal break-words">
-                          <Link to={rutaProducte(p.nombre)} className="font-medium text-primary hover:underline">{p.nombre}</Link>
-                          {p.familia && <span className="block text-xs text-muted-foreground">{p.familia}</span>}
-                        </TableCell>
-                        <TableCell className="text-center tabular-nums whitespace-normal">
-                          {v ? (
-                            <>
-                              {eurKg(v.eur_kg)}
-                              <span className="block text-xs text-muted-foreground" data-testid="cost-font">
-                                {t(`preu.font_${v.font}`)} · {textMes(`${v.exercici}-${String(v.mes).padStart(2, '0')}`, t)}
-                              </span>
-                            </>
-                          ) : c ? (
-                            <>
-                              {eurKg(c.coste_kg)}
-                              <span className="block text-xs text-muted-foreground" data-testid="cost-font">{t('cost.font_manual')}</span>
-                            </>
-                          ) : <Badge className="bg-aviso-fondo text-aviso" title={motiuSense ?? undefined}>{t('cost.missing')}</Badge>}
-                          {v && c && Number(c.coste_kg) !== Number(v.eur_kg) && (
-                            <span className="block text-xs text-muted-foreground">{t('cost.manual_reserva', { e: eurKg(c.coste_kg) })}</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="hidden text-sm whitespace-normal text-muted-foreground xl:table-cell">
-                          <span className="line-clamp-2">{c?.motivo ?? motiuSense ?? '—'}</span>
-                        </TableCell>
-                        <TableCell className="hidden text-center text-muted-foreground md:table-cell">
-                          {dataCurta(c?.updated_at ?? null)}
-                        </TableCell>
-                        {potAprovar && (
-                          <TableCell>
-                            <div className="flex flex-col items-center justify-center gap-1 md:flex-row">
-                              <BotoIcona
-                                icona={c ? Pencil : CirclePlus}
-                                etiqueta={t(c ? 'cost.a_edit' : 'cost.a_set')}
-                                aria-expanded={obert}
-                                onClick={() => (obert ? setEditant(null) : obreEdicio(p.nombre))}
-                              />
-                              {c && (
-                                <BotoIcona
-                                  icona={Trash2}
-                                  etiqueta={t('cost.del_title')}
-                                  className="text-destructive hover:text-destructive"
-                                  disabled={!esSuperAdmin}
-                                  motiu={t('cost.del_only_super')}
-                                  onClick={() => setEsborrant(p.nombre)}
-                                />
-                              )}
-                            </div>
-                          </TableCell>
-                        )}
-                      </FilaClicable>
-                      {obert && (
-                        <TableRow className="bg-muted/50 hover:bg-muted/50">
-                          <TableCell colSpan={columnes} className="whitespace-normal">
-                            <form
-                              className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[9rem_minmax(0,1fr)_auto]"
-                              onSubmit={(e) => { e.preventDefault(); void desa(p.nombre) }}
-                            >
-                              <div className="space-y-1.5">
-                                <Label htmlFor="cost-valor">{t('cost.f_cost')}</Label>
-                                <Input
-                                  id="cost-valor"
-                                  inputMode="decimal"
-                                  value={valor}
-                                  onChange={(e) => setValor(e.target.value)}
-                                  autoFocus
-                                />
-                              </div>
-                              <div className="space-y-1.5">
-                                <Label htmlFor="cost-motiu">{t('cost.f_reason')}</Label>
-                                <Input id="cost-motiu" value={motiu} onChange={(e) => setMotiu(e.target.value)} />
-                              </div>
-                              <div className="flex flex-wrap gap-2">
-                                <Button type="submit" className="h-11 w-full sm:w-auto md:h-8" disabled={ocupat}>
-                                  {t('c.save')}
-                                </Button>
-                                <Button
-                                  type="button" variant="outline"
-                                  className="h-11 w-full sm:w-auto md:h-8"
-                                  disabled={ocupat}
-                                  onClick={() => setEditant(null)}
-                                >
-                                  {t('c.cancel')}
-                                </Button>
-                              </div>
-                            </form>
-                          </TableCell>
-                        </TableRow>
+            {/* El criterio de las tablas (03-11-2026, AGENTS.md §2): cabe sin scroll horizontal
+                —en móvil quedan producto, coste y acciones; la familia va bajo el nombre, la
+                fecha sale desde `md` y el motivo desde `xl`—, títulos centrados y acciones en
+                iconos con tooltip. Editar abre una fila debajo con los dos campos. */}
+            {/* El contenedor que miden las columnas (`@container`) y `useAmpleElement`. */}
+            <div ref={refTaula} className="@container min-w-0">
+              {files.length > 0 && (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="hidden w-14 @sm:table-cell"><span className="sr-only">{t('prod.c_photo')}</span></TableHead>
+                      <CapOrdenable col="producte" ordre={ord.ordre} onAlterna={ord.alterna}>{t('cost.c_product')}</CapOrdenable>
+                      <CapOrdenable col="cost" ordre={ord.ordre} onAlterna={ord.alterna} className="w-28 @sm:w-32">
+                        {t('cost.c_cost')}
+                      </CapOrdenable>
+                      <CapOrdenable col="motiu" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden @3xl:table-cell">
+                        {t('cost.c_reason')}
+                      </CapOrdenable>
+                      <CapOrdenable col="actualitzat" ordre={ord.ordre} onAlterna={ord.alterna} className="hidden w-32 @xl:table-cell">
+                        {t('cost.c_updated')}
+                      </CapOrdenable>
+                      {potAprovar && (
+                        <TableHead className="w-15 text-center whitespace-normal @xl:w-22">
+                          <span className="sr-only @xl:not-sr-only">{t('doc.c_actions')}</span>
+                        </TableHead>
                       )}
-                    </Fragment>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          )}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {files.map(({ p, c, v, motiuSense }) => {
+                      const obert = editant === p.nombre
+                      return (
+                        <Fragment key={p.nombre}>
+                          <FilaClicable className={obert ? 'bg-muted/50' : undefined} to={rutaProducte(p.nombre)}>
+                            <TableCell className="hidden @sm:table-cell">
+                              <Link to={rutaProducte(p.nombre)} aria-label={t('prod.open', { p: p.nombre })}>
+                                <IconaProducte producto={p.nombre} familia={p.familia} className="size-10" />
+                              </Link>
+                            </TableCell>
+                            <TableCell className="whitespace-normal break-words">
+                              <Link to={rutaProducte(p.nombre)} className="font-medium text-primary hover:underline">{p.nombre}</Link>
+                              {p.familia && <span className="block text-xs text-muted-foreground">{p.familia}</span>}
+                            </TableCell>
+                            <TableCell className="text-center tabular-nums whitespace-normal">
+                              {v ? (
+                                <>
+                                  {eurKg(v.eur_kg)}
+                                  <span className="block text-xs text-muted-foreground" data-testid="cost-font">
+                                    {t(`preu.font_${v.font}`)} · {textMes(`${v.exercici}-${String(v.mes).padStart(2, '0')}`, t)}
+                                  </span>
+                                </>
+                              ) : c ? (
+                                <>
+                                  {eurKg(c.coste_kg)}
+                                  <span className="block text-xs text-muted-foreground" data-testid="cost-font">{t('cost.font_manual')}</span>
+                                </>
+                              ) : <Badge className="bg-aviso-fondo text-aviso" title={motiuSense ?? undefined}>{t('cost.missing')}</Badge>}
+                              {v && c && Number(c.coste_kg) !== Number(v.eur_kg) && (
+                                <span className="block text-xs text-muted-foreground">{t('cost.manual_reserva', { e: eurKg(c.coste_kg) })}</span>
+                              )}
+                            </TableCell>
+                            <TableCell className="hidden text-sm whitespace-normal text-muted-foreground @3xl:table-cell">
+                              <span className="line-clamp-2">{c?.motivo ?? motiuSense ?? '—'}</span>
+                            </TableCell>
+                            <TableCell className="hidden text-center text-muted-foreground @xl:table-cell">
+                              {dataCurta(c?.updated_at ?? null)}
+                            </TableCell>
+                            {potAprovar && (
+                              <TableCell>
+                                <div className="flex flex-col items-center justify-center gap-1 @xl:flex-row">
+                                  <BotoIcona
+                                    icona={c ? Pencil : CirclePlus}
+                                    etiqueta={t(c ? 'cost.a_edit' : 'cost.a_set')}
+                                    aria-expanded={obert}
+                                    onClick={() => (obert ? setEditant(null) : obreEdicio(p.nombre))}
+                                  />
+                                  {c && (
+                                    <BotoIcona
+                                      icona={Trash2}
+                                      etiqueta={t('cost.del_title')}
+                                      className="text-destructive hover:text-destructive"
+                                      disabled={!esSuperAdmin}
+                                      motiu={t('cost.del_only_super')}
+                                      onClick={() => setEsborrant(p.nombre)}
+                                    />
+                                  )}
+                                </div>
+                              </TableCell>
+                            )}
+                          </FilaClicable>
+                          {obert && (
+                            <TableRow className="bg-muted/50 hover:bg-muted/50">
+                              <TableCell colSpan={columnes} className="whitespace-normal">
+                                <form
+                                  className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[9rem_minmax(0,1fr)_auto]"
+                                  onSubmit={(e) => { e.preventDefault(); void desa(p.nombre) }}
+                                >
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor="cost-valor">{t('cost.f_cost')}</Label>
+                                    <Input
+                                      id="cost-valor"
+                                      inputMode="decimal"
+                                      value={valor}
+                                      onChange={(e) => setValor(e.target.value)}
+                                      autoFocus
+                                    />
+                                  </div>
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor="cost-motiu">{t('cost.f_reason')}</Label>
+                                    <Input id="cost-motiu" value={motiu} onChange={(e) => setMotiu(e.target.value)} />
+                                  </div>
+                                  <div className="flex flex-wrap gap-2">
+                                    <Button type="submit" className="h-11 w-full sm:w-auto md:h-8" disabled={ocupat}>
+                                      {t('c.save')}
+                                    </Button>
+                                    <Button
+                                      type="button" variant="outline"
+                                      className="h-11 w-full sm:w-auto md:h-8"
+                                      disabled={ocupat}
+                                      onClick={() => setEditant(null)}
+                                    >
+                                      {t('c.cancel')}
+                                    </Button>
+                                  </div>
+                                </form>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          </LlistatAmbFiltres>
         </CardContent>
       </Card>
 
