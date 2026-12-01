@@ -465,3 +465,7 @@
   cambia la paridad con las viejas por «cada filtro recorta» y «paginado = trozo del entero»; el arnés deja de comprobarlas
   y lleva sus casos del equipo a la nueva: clon **3.044/3.044 y 56 sin datos** (los «sin datos» de más son de otras
   tablas, por el estado del clon tras las E2E).
+  Publicado el mismo día (`606c8ac`, `scripts/data/publicar-drop-interaccions.sh`): producción **3.004/3.004 y 96 sin
+  datos** (21 checks menos: los de las viejas). La pasada tardó 980 s (media de 289 ms por check, con picos sueltos de 4-8 s
+  en checks triviales: latencia, no una función lenta); el arnés no pone tiempo máximo a cada petición, así que una que no
+  responda lo deja esperando sin fin (una pasada anterior se quedó así más de 30 min).
